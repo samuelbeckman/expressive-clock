@@ -129,6 +129,7 @@ import com.google.android.play.core.install.model.UpdateAvailability
 import app.expressiveclock.ui.theme.Palette
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -183,6 +184,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.expressiveclock.data.ClockSettings
 import app.expressiveclock.data.DEFAULT_TIMER_PRESETS
+import app.expressiveclock.data.formatTimerIncrement
+import app.expressiveclock.data.parseTimerIncrement
 import app.expressiveclock.data.DarkMode
 import app.expressiveclock.data.FACTORY_OVERLAY_HEIGHT_OFFSET
 import app.expressiveclock.data.FACTORY_OVERLAY_OFFSET_X
@@ -428,6 +431,22 @@ fun SettingsScreen(
                     onClick = { picker = SettingsPicker.PRESETS },
                 )
                 SettingsDivider()
+                SettingsNavigateRow(
+                    icon = Icons.Rounded.Add,
+                    title = "Timer increment",
+                    subtitle = "Choose how much time is added when extending a timer.",
+                    trailing = formatTimerIncrement(settings.timers.incrementSeconds),
+                    onClick = { picker = SettingsPicker.TIMER_INCREMENT },
+                )
+                SettingsDivider()
+                SettingsNavigateRow(
+                    icon = Icons.Outlined.NotificationsNone,
+                    title = "Background timer increment",
+                    subtitle = "Choose how much time is added from notifications and the Dynamic Island.",
+                    trailing = formatTimerIncrement(settings.timers.backgroundIncrementSeconds),
+                    onClick = { picker = SettingsPicker.BACKGROUND_TIMER_INCREMENT },
+                )
+                SettingsDivider()
                 SettingsSwitchRow(
                     icon = Icons.Outlined.HourglassEmpty,
                     title = "Timer vibration",
@@ -649,6 +668,26 @@ fun SettingsScreen(
                 onDismiss = { picker = null },
                 onSelect = { value ->
                     onChange { it.copy(alarms = it.alarms.copy(weekStart = value)) }
+                    picker = null
+                },
+            )
+            SettingsPicker.TIMER_INCREMENT -> SinglePresetEditDialog(
+                title = "Timer increment",
+                initialSeconds = settings.timers.incrementSeconds,
+                increment = true,
+                onDismiss = { picker = null },
+                onConfirm = { seconds ->
+                    onChange { it.copy(timers = it.timers.copy(incrementSeconds = seconds)) }
+                    picker = null
+                },
+            )
+            SettingsPicker.BACKGROUND_TIMER_INCREMENT -> SinglePresetEditDialog(
+                title = "Background timer increment",
+                initialSeconds = settings.timers.backgroundIncrementSeconds,
+                increment = true,
+                onDismiss = { picker = null },
+                onConfirm = { seconds ->
+                    onChange { it.copy(timers = it.timers.copy(backgroundIncrementSeconds = seconds)) }
                     picker = null
                 },
             )
@@ -1306,7 +1345,7 @@ private fun OverlayCalibrationDialog(
     }
 }
 
-private enum class SettingsPicker { ALARM_CARD_FORMAT, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, STARTUP_PAGE, WORLD_STYLE }
+private enum class SettingsPicker { ALARM_CARD_FORMAT, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, TIMER_INCREMENT, BACKGROUND_TIMER_INCREMENT, STARTUP_PAGE, WORLD_STYLE }
 
 @Composable
 private fun DefaultStartupPageDialog(
@@ -1817,6 +1856,7 @@ fun TimerPresetsDialog(
 internal fun SinglePresetEditDialog(
     title: String,
     initialSeconds: Int,
+    increment: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
@@ -1840,8 +1880,9 @@ internal fun SinglePresetEditDialog(
         }
     }
 
-    val quickOptions = remember {
-        listOf(
+    val quickOptions = remember(increment) {
+        if (increment) listOf(5, 10, 15, 30, 60, 120, 300).map { it to formatPresetLabel(it) }
+        else listOf(
             15 to "15s",
             30 to "30s",
             60 to "1 min",
@@ -1857,6 +1898,12 @@ internal fun SinglePresetEditDialog(
         )
     }
 
+    val minutes = minText.toIntOrNull() ?: 0
+    val seconds = secText.toIntOrNull() ?: 0
+    val total = minutes * 60 + seconds
+    val confirmedSeconds = if (increment) parseTimerIncrement(minText, secText)
+        else total.coerceIn(1, 86399)
+
     AlertDialog(
         properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
         modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
@@ -1864,12 +1911,8 @@ internal fun SinglePresetEditDialog(
         title = { Text(title) },
         confirmButton = {
             TextButton(
-                onClick = {
-                    val m = minText.toIntOrNull() ?: 0
-                    val s = secText.toIntOrNull() ?: 0
-                    val total = (m * 60 + s).coerceIn(1, 86399)
-                    onConfirm(total)
-                },
+                enabled = confirmedSeconds != null,
+                onClick = { confirmedSeconds?.let(onConfirm) },
             ) {
                 Text("Set")
             }
@@ -1894,6 +1937,7 @@ internal fun SinglePresetEditDialog(
                     PresetNumberField(
                         value = secText, onValueChange = { secText = it },
                         label = "Seconds", maxLength = 2, modifier = Modifier.weight(1f),
+                        isError = increment && seconds > 59,
                     )
                 }
 
@@ -1912,8 +1956,7 @@ internal fun SinglePresetEditDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         items(quickOptions) { (secs, label) ->
-                            val currentSecs = (minText.toIntOrNull() ?: 0) * 60 + (secText.toIntOrNull() ?: 0)
-                            val isSelected = currentSecs == secs
+                            val isSelected = (if (increment) confirmedSeconds else total) == secs
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -1921,7 +1964,7 @@ internal fun SinglePresetEditDialog(
                                         if (isSelected) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.surfaceContainerHighest
                                     )
-                                    .clickable {
+                                    .selectable(selected = isSelected) {
                                         minText = (secs / 60).toString()
                                         secText = (secs % 60).toString()
                                     }
@@ -1949,6 +1992,7 @@ private fun PresetNumberField(
     label: String,
     maxLength: Int,
     modifier: Modifier = Modifier,
+    isError: Boolean = false,
 ) {
     var fieldValue by remember { mutableStateOf(TextFieldValue(value)) }
     var focused by remember { mutableStateOf(false) }
@@ -1965,6 +2009,7 @@ private fun PresetNumberField(
     }
     OutlinedTextField(
         value = fieldValue,
+        isError = isError,
         onValueChange = { edited ->
             val filtered = edited.text.filter { it.isDigit() }.take(maxLength)
             fieldValue = if (filtered == edited.text) edited else edited.copy(

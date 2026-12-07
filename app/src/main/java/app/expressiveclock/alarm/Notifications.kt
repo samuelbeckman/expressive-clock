@@ -1,5 +1,6 @@
 package app.expressiveclock.alarm
 
+import app.expressiveclock.data.formatTimerIncrement
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -77,7 +78,7 @@ object Notifications {
 
     /* ── Timer ──────────────────────────────────────────────────────────────────────────────── */
 
-    fun showTimer(context: Context, timer: ClockTimer) {
+    fun showTimer(context: Context, timer: ClockTimer, incrementSeconds: Int) {
         val running = timer.state == TimerState.RUNNING
         val b = NotificationCompat.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_timer)
@@ -92,7 +93,7 @@ object Notifications {
                 if (running) "Pause" else "Resume",
                 broadcast(context, ClockActionReceiver.ACTION_TIMER_TOGGLE, 20),
             )
-            .addAction(0, "+1 min", broadcast(context, ClockActionReceiver.ACTION_TIMER_ADD, 21))
+            .addAction(0, "+${formatTimerIncrement(incrementSeconds)}", broadcast(context, ClockActionReceiver.ACTION_TIMER_ADD, 21))
             .addAction(0, "Cancel", broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 22))
 
         if (running) {

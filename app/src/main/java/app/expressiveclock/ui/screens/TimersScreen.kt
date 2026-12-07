@@ -99,6 +99,7 @@ import androidx.compose.ui.util.lerp
 import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.TimerState
 import app.expressiveclock.data.DEFAULT_TIMER_PRESETS
+import app.expressiveclock.data.formatTimerIncrement
 import app.expressiveclock.ui.timerReadoutGeometry
 import app.expressiveclock.ui.featheredVerticalViewport
 import app.expressiveclock.data.formatPresetLabel
@@ -123,6 +124,7 @@ fun TimersScreen(
     draft: Duration,
     nowElapsedMillis: Long,
     presets: List<Int> = DEFAULT_TIMER_PRESETS,
+    incrementSeconds: Int,
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
     onResetDraft: () -> Unit,
@@ -130,11 +132,12 @@ fun TimersScreen(
     onEditPreset: (Int, Int) -> Unit,
     onStart: () -> Unit,
     onPauseResume: () -> Unit,
-    onAddTen: () -> Unit,
+    onExtend: () -> Unit,
     onCancel: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
+    val incrementLabel = formatTimerIncrement(incrementSeconds)
     val active = timer != null
     val remaining = timer?.remaining(nowElapsedMillis) ?: Duration.ZERO
     val isFinished = timer?.state == TimerState.FINISHED || (timer?.state == TimerState.RUNNING && remaining.isZero)
@@ -200,7 +203,8 @@ fun TimersScreen(
                         nowElapsedMillis = nowElapsedMillis,
                         isFinished = isFinished,
                         onPauseResume = pauseResume,
-                        onAddTen = onAddTen,
+                        incrementLabel = incrementLabel,
+                        onExtend = onExtend,
                         onCancel = onCancel,
                         dialScale = dialScale.value,
                         dialEnabled = dialEnabled,
@@ -312,7 +316,8 @@ fun TimersScreen(
                 isFinished = isFinished,
                 onStart = onStart,
                 onPauseResume = pauseResume,
-                onAddTen = onAddTen,
+                incrementLabel = incrementLabel,
+                onExtend = onExtend,
                 onCancel = onCancel,
             )
             Spacer(Modifier.height(10.dp))
@@ -771,7 +776,8 @@ private fun ExpandedRunningTimerBody(
     nowElapsedMillis: Long,
     isFinished: Boolean = false,
     onPauseResume: () -> Unit,
-    onAddTen: () -> Unit,
+    incrementLabel: String,
+    onExtend: () -> Unit,
     onCancel: () -> Unit,
     dialScale: Float,
     dialEnabled: Boolean,
@@ -882,9 +888,9 @@ private fun ExpandedRunningTimerBody(
                                 .height(56.dp),
                         ) {
                             WidePill(
-                                text = "10s",
+                                text = incrementLabel,
                                 icon = Icons.Rounded.Add,
-                                onClick = onAddTen,
+                                onClick = onExtend,
                                 height = 56.dp,
                                 compact = true,
                                 fillWidth = true,
@@ -1327,7 +1333,8 @@ private fun TimerControls(
     isFinished: Boolean = false,
     onStart: () -> Unit,
     onPauseResume: () -> Unit,
-    onAddTen: () -> Unit,
+    incrementLabel: String,
+    onExtend: () -> Unit,
     onCancel: () -> Unit,
 ) {
     if (isFinished) {
@@ -1444,9 +1451,9 @@ private fun TimerControls(
                         }
                         Box(Modifier.weight(1f)) {
                             WidePill(
-                                text = "10s",
+                                text = incrementLabel,
                                 icon = Icons.Rounded.Add,
-                                onClick = onAddTen,
+                                onClick = onExtend,
                                 height = TIMER_ROW_HEIGHT,
                                 compact = true,
                                 glow = false,

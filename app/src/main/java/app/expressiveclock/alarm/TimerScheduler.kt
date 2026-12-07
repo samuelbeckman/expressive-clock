@@ -8,11 +8,14 @@ import android.os.SystemClock
 import androidx.core.content.getSystemService
 import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.TimerState
+import app.expressiveclock.data.ClockStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Keeps the timer's expiry alarm and its ongoing notification in step with the stored timer.
  *
- * There is one entry point, [sync], and that is deliberate. Start, pause, resume, +1 min and
+ * There is one entry point, [sync], and that is deliberate. Start, pause, resume, adding time and
  * cancel all reduce to "the timer is now *this*, make the world match", and giving each of them
  * its own method is how you end up with a paused timer that still has a live alarm behind it.
  *
@@ -21,7 +24,28 @@ import app.expressiveclock.core.TimerState
  */
 object TimerScheduler {
 
-    fun sync(context: Context, timer: ClockTimer?) {
+    private val incrementMutex = Mutex()
+
+    internal suspend fun addIncrement(context: Context, store: ClockStore, background: Boolean) {
+        incrementMutex.withLock {
+            val timer = store.addTimerIncrement(background) ?: return
+            sync(context, timer)
+        }
+    }
+
+    internal suspend fun refreshIncrementLabel(context: Context, store: ClockStore) {
+        incrementMutex.withLock {
+            val increment = store.settingsNow().timers.backgroundIncrementSeconds
+            val timer = store.timerNow()?.takeIf { it.state != TimerState.FINISHED } ?: return
+            Notifications.showTimer(context, timer, increment)
+        }
+    }
+
+    suspend fun sync(
+        context: Context,
+        timer: ClockTimer?,
+    ) {
+        val increment = timer?.let { ClockStore(context).settingsNow().timers.backgroundIncrementSeconds }
         val am = context.getSystemService<AlarmManager>() ?: return
         val pi = expiryIntent(context)
         am.cancel(pi)
@@ -57,7 +81,7 @@ object TimerScheduler {
                 )
             }
         }
-        Notifications.showTimer(context, timer)
+        Notifications.showTimer(context, timer, checkNotNull(increment))
     }
 
     private fun expiryIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

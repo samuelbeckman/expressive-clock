@@ -440,6 +440,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                             draft = vm.draftDuration,
                             nowElapsedMillis = now,
                             presets = settings.timers.presets,
+                            incrementSeconds = settings.timers.incrementSeconds,
                             onDigit = vm::pressDigit,
                             onBackspace = vm::backspace,
                             onResetDraft = vm::resetTimerDraft,
@@ -455,7 +456,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                             },
                             onStart = { vm.startTimer() },
                             onPauseResume = { vm.pauseOrResumeTimer() },
-                            onAddTen = { vm.addTenSeconds() },
+                            onExtend = { vm.extendTimer() },
                             onCancel = { vm.cancelTimer() },
                             contentPadding = edgeToEdge,
                         )

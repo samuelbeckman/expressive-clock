@@ -4,8 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import app.expressiveclock.core.withAddedSeconds
-import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.Lap
 import app.expressiveclock.core.Stopwatch
 import app.expressiveclock.core.TimerState
@@ -37,7 +35,7 @@ class ClockActionReceiver : BroadcastReceiver() {
                     ACTION_SNOOZE -> snooze(app, store, id)
                     ACTION_DISMISS -> AlarmService.stop(app)
                     ACTION_TIMER_TOGGLE -> timerToggle(app, store)
-                    ACTION_TIMER_ADD -> timerAdd(app, store)
+                    ACTION_TIMER_ADD -> TimerScheduler.addIncrement(app, store, background = true)
                     ACTION_TIMER_CANCEL -> {
                         AlarmService.stop(app)
                         store.putTimer(null)
@@ -75,13 +73,6 @@ class ClockActionReceiver : BroadcastReceiver() {
             TimerState.RUNNING -> t.copy(state = TimerState.PAUSED, pausedRemaining = t.remaining(now))
             else -> t.copy(state = TimerState.RUNNING, deadlineElapsedMillis = now + t.pausedRemaining.toMillis())
         }
-        store.putTimer(next)
-        TimerScheduler.sync(context, next)
-    }
-
-    private suspend fun timerAdd(context: Context, store: ClockStore) {
-        val t = store.timerNow() ?: return
-        val next = t.withAddedSeconds(60)
         store.putTimer(next)
         TimerScheduler.sync(context, next)
     }

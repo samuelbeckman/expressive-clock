@@ -43,7 +43,30 @@ data class TimerSettings(
     val vibrate: Boolean = true,
     /** Presets are stored as total seconds, in the order shown on the timer page. */
     val presets: List<Int> = DEFAULT_TIMER_PRESETS,
+    val incrementSeconds: Int = DEFAULT_TIMER_INCREMENT_SECONDS,
+    val backgroundIncrementSeconds: Int = DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS,
 )
+
+const val DEFAULT_TIMER_INCREMENT_SECONDS = 10
+const val DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS = 60
+internal val TIMER_INCREMENT_RANGE = 1..59_999
+
+internal fun parseTimerIncrement(minutes: String, seconds: String): Int? {
+    val m = (minutes.ifEmpty { "0" }).toIntOrNull() ?: return null
+    val s = (seconds.ifEmpty { "0" }).toIntOrNull() ?: return null
+    if (m !in 0..999 || s !in 0..59) return null
+    return (m * 60 + s).takeIf { it in TIMER_INCREMENT_RANGE }
+}
+
+internal fun formatTimerIncrement(seconds: Int): String {
+    val minutes = seconds / 60
+    val remainder = seconds % 60
+    return when {
+        minutes == 0 -> "${remainder}s"
+        remainder == 0 -> "${minutes}m"
+        else -> "${minutes}m ${remainder}s"
+    }
+}
 
 val DEFAULT_TIMER_PRESETS: List<Int> = listOf(60, 120, 300, 600)
 const val SILENT = "silent"

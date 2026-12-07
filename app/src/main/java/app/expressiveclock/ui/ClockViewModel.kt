@@ -16,7 +16,6 @@ import app.expressiveclock.alarm.AlarmService
 import app.expressiveclock.alarm.Notifications
 import app.expressiveclock.alarm.TimerScheduler
 import app.expressiveclock.core.Alarm
-import app.expressiveclock.core.withAddedSeconds
 import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.Lap
 import app.expressiveclock.core.Stopwatch
@@ -134,14 +133,17 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ── Settings ───────────────────────────────────────────────────────────────────────────── */
 
-    /**
-     * Returns Unit, not the Job, so it can be passed where `((ClockSettings) -> ClockSettings) ->
-     * Unit` is expected. Nothing else has to be notified: silence-after, snooze length and the
-     * timer sound are all read from the store at the moment they are needed, by whichever receiver
-     * or service needs them.
-     */
     fun updateSettings(block: (ClockSettings) -> ClockSettings) {
-        viewModelScope.launch { store.update(block) }
+        viewModelScope.launch {
+            var backgroundIncrementChanged = false
+            store.update { current ->
+                val updated = block(current)
+                backgroundIncrementChanged =
+                    current.timers.backgroundIncrementSeconds != updated.timers.backgroundIncrementSeconds
+                updated
+            }
+            if (backgroundIncrementChanged) TimerScheduler.refreshIncrementLabel(ctx, store)
+        }
     }
 
     /* ── Alarms ─────────────────────────────────────────────────────────────────────────────── */
@@ -301,12 +303,8 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
         TimerScheduler.sync(ctx, next)
     }
 
-    /** Add ten seconds to the elapsed-realtime deadline; overlay/notification add a minute. */
-    fun addTenSeconds() = viewModelScope.launch {
-        val t = store.timerNow() ?: return@launch
-        val next = t.withAddedSeconds(10)
-        store.putTimer(next)
-        TimerScheduler.sync(ctx, next)
+    fun extendTimer() = viewModelScope.launch {
+        TimerScheduler.addIncrement(ctx, store, background = false)
     }
 
     fun cancelTimer() = viewModelScope.launch {

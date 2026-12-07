@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import app.expressiveclock.data.DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS
+import app.expressiveclock.data.formatTimerIncrement
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusWeak
 import androidx.compose.material.icons.outlined.HourglassEmpty
@@ -144,6 +146,7 @@ fun DynamicIslandOverlayContent(
     onCancelTimer: () -> Unit,
     onToggleStopwatch: () -> Unit,
     onLapStopwatch: () -> Unit,
+    incrementSeconds: Int = DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS,
 ) {
     val context = LocalContext.current
 
@@ -526,6 +529,7 @@ fun DynamicIslandOverlayContent(
                                 onOpenStopwatchTab = { openAppTab(Notifications.TAB_STOPWATCH) },
                                 onPauseResumeTimer = onPauseResumeTimer,
                                 onAddTenTimer = onAddTenTimer,
+                                incrementSeconds = incrementSeconds,
                                 onCancelTimer = onCancelTimer,
                                 onToggleStopwatch = onToggleStopwatch,
                                 onLapStopwatch = onLapStopwatch,
@@ -729,6 +733,7 @@ internal fun ExpandedIslandCard(
     onCancelTimer: () -> Unit,
     onToggleStopwatch: () -> Unit,
     onLapStopwatch: () -> Unit,
+    incrementSeconds: Int = DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS,
 ) {
     val isTimer = timer != null && timer.state != TimerState.FINISHED
     val nowElapsed by rememberElapsedTicker(active = isTimer || (stopwatch != null && stopwatch.running))
@@ -798,14 +803,14 @@ internal fun ExpandedIslandCard(
                             modifier = Modifier.size(28.dp),
                         )
                     }
-                    // Button 2: +1m
+                    // Button 2: Add time
                     ExpressiveButton(
                         buttonSize = layout.button.dp,
                         containerColor = Color(0xFFD6E2FF),
                         onClick = onAddTenTimer,
                     ) {
                         androidx.compose.foundation.text.BasicText(
-                            text = "+1m",
+                            text = "+${formatTimerIncrement(incrementSeconds)}",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF0F1A2D)),
                             modifier = Modifier.padding(horizontal = 8.dp),

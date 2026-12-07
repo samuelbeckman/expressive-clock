@@ -22,6 +22,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalTime
 import java.time.ZoneId
+import app.expressiveclock.core.withAddedSeconds
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -103,6 +104,17 @@ class ClockStore(private val context: Context) {
 
     suspend fun putTimer(t: ClockTimer?) {
         context.unlockedPrefs().edit { p -> if (t == null) p.remove(KEY_TIMER) else p[KEY_TIMER] = encodeTimer(t) }
+    }
+
+    internal suspend fun addTimerIncrement(background: Boolean): ClockTimer? {
+        val updated = context.unlockedPrefs().edit { preferences ->
+            val timer = preferences[KEY_TIMER]?.let(::parseTimer) ?: return@edit
+            val seconds = if (background) preferences.backgroundTimerIncrementSeconds()
+                else preferences.timerIncrementSeconds()
+            val next = timer.withAddedSeconds(seconds.toLong())
+            preferences[KEY_TIMER] = encodeTimer(next)
+        }
+        return updated[KEY_TIMER]?.let(::parseTimer)
     }
 
     suspend fun putStopwatch(s: Stopwatch) {
@@ -219,6 +231,17 @@ class ClockStore(private val context: Context) {
 
 /* ── Settings ⇄ preferences ─────────────────────────────────────────────────────────────────── */
 
+private val timerIncrementKey = intPreferencesKey("timerIncrementSeconds")
+
+private val backgroundTimerIncrementKey = intPreferencesKey("backgroundTimerIncrementSeconds")
+
+private fun Preferences.timerIncrementSeconds(): Int =
+    this[timerIncrementKey]?.takeIf { it in TIMER_INCREMENT_RANGE } ?: DEFAULT_TIMER_INCREMENT_SECONDS
+
+private fun Preferences.backgroundTimerIncrementSeconds(): Int =
+    this[backgroundTimerIncrementKey]?.takeIf { it in TIMER_INCREMENT_RANGE }
+        ?: DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS
+
 internal fun Preferences.toSettings() = ClockSettings(
     alarms = AlarmSettings(
         silenceAfterMinutes = this[intPreferencesKey("silenceAfter")] ?: 10,
@@ -233,6 +256,8 @@ internal fun Preferences.toSettings() = ClockSettings(
         hourFormat = enumOr(this[stringPreferencesKey("hourFormat")], HourFormat.SYSTEM),
     ),
     timers = TimerSettings(
+        incrementSeconds = timerIncrementSeconds(),
+        backgroundIncrementSeconds = backgroundTimerIncrementSeconds(),
         soundUri = this[stringPreferencesKey("timerSound")],
         vibrate = this[booleanPreferencesKey("timerVibrate")] ?: true,
         presets = this[stringPreferencesKey("timerPresetSeconds")]
@@ -281,6 +306,8 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.writeSetting
         ?.let { this[stringPreferencesKey("timerSound")] = it }
         ?: remove(stringPreferencesKey("timerSound"))
     this[booleanPreferencesKey("timerVibrate")] = s.timers.vibrate
+    this[timerIncrementKey] = s.timers.incrementSeconds
+    this[backgroundTimerIncrementKey] = s.timers.backgroundIncrementSeconds
     this[intPreferencesKey("timerPresetSchema")] = TIMER_PRESET_SCHEMA_VERSION
     this[booleanPreferencesKey("timerPresetCustom")] = true
     this[stringPreferencesKey("timerPresetSeconds")] = s.timers.presets.joinToString(",")
