@@ -246,6 +246,7 @@ internal fun Preferences.toSettings() = ClockSettings(
     alarms = AlarmSettings(
         silenceAfterMinutes = this[intPreferencesKey("silenceAfter")] ?: 10,
         snoozeMinutes = this[intPreferencesKey("snooze")] ?: 10,
+        showLabels = this[booleanPreferencesKey("showAlarmLabels")] ?: true,
         cards24Hour = this[booleanPreferencesKey("alarmCards24Hour")] ?: false,
         weekStart = enumOr(this[stringPreferencesKey("weekStart")], WeekStart.SYSTEM),
     ),
@@ -294,6 +295,7 @@ internal fun Preferences.toSettings() = ClockSettings(
 )
 
 internal fun androidx.datastore.preferences.core.MutablePreferences.writeSettings(s: ClockSettings) {
+    this[booleanPreferencesKey("showAlarmLabels")] = s.alarms.showLabels
     this[booleanPreferencesKey("alarmCards24Hour")] = s.alarms.cards24Hour
     this[intPreferencesKey("silenceAfter")] = s.alarms.silenceAfterMinutes
     this[intPreferencesKey("snooze")] = s.alarms.snoozeMinutes

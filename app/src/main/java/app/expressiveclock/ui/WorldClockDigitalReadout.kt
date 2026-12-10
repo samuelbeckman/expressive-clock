@@ -31,7 +31,8 @@ private data class ClockReelTarget(val char: Char, val location: String)
 /** Timer setup's ink-tight rounded numerals and exact horizontal layout, fitted to this header. */
 @Composable
 internal fun WorldClockDigitalReadout(text: String, locationKey: String,
-    foreground: Color, accent: Color, modifier: Modifier = Modifier, widthFraction: Float = WORLD_CLOCK_READOUT_WIDTH_FRACTION) {
+    foreground: Color, accent: Color, modifier: Modifier = Modifier,
+    widthFraction: Float = WORLD_CLOCK_READOUT_WIDTH_FRACTION, numeralWeight: Int = 600) {
     var previousText by remember { mutableStateOf(text) }
     var previousLocation by remember { mutableStateOf(locationKey) }
     val selection = remember(text, locationKey) { previousLocation != locationKey }
@@ -54,7 +55,7 @@ internal fun WorldClockDigitalReadout(text: String, locationKey: String,
                     if (digit == ':') Text(":", fontFamily = ClockFace.family(36f, 100f, 550),
                         fontSize = (metrics.capHeight.value * .65f).sp, color = color)
                     else Numerals(text = digit.toString(), capHeight = metrics.capHeight, color = color,
-                        width = 82f, weight = 600, tracking = .008f, slashedZero = false, roundness = ClockFace.ROUNDED)
+                        width = 82f, weight = numeralWeight, tracking = .008f, slashedZero = false, roundness = ClockFace.ROUNDED)
                 }
             }
         }

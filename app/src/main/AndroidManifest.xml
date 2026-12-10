@@ -37,6 +37,10 @@
     <!-- Battery optimization exemption for background timers and alarms. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <queries>
+        <package android:name="app.expressiveisland" />
+    </queries>
+
     <application
         android:name=".ClockApplication"
         android:allowBackup="true"

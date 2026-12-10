@@ -57,13 +57,26 @@ data class Alarm(
                     it.toLocalDate() != skippedOccurrenceDate
             }
         }
-        val todayAt = now.with(time).withSecond(0).withNano(0)
-        if (isOneShot) return (if (todayAt.isAfter(now)) todayAt else todayAt.plusDays(1))
-            .takeUnless { it.toInstant().toEpochMilli() == skippedOccurrenceMillis || it.toLocalDate() == skippedOccurrenceDate }
-        // Seven candidates is enough: a repeating alarm always has one inside a week.
-        return (0..7).asSequence()
-            .map { todayAt.plusDays(it.toLong()) }
-            .firstOrNull { it.isAfter(now) && it.dayOfWeek in days && it.toInstant().toEpochMilli() != skippedOccurrenceMillis && it.toLocalDate() != skippedOccurrenceDate }
+        val today = now.toLocalDate()
+        fun occurrence(date: LocalDate): ZonedDateTime? =
+            date.atTime(time.withSecond(0).withNano(0)).atZone(now.zone)
+                .withEarlierOffsetAtOverlap()
+                .takeIf { it.toLocalDate() == date }
+
+        fun isUnconsumed(at: ZonedDateTime): Boolean =
+            at.toInstant().toEpochMilli() != skippedOccurrenceMillis &&
+                at.toLocalDate() != skippedOccurrenceDate
+
+        if (isOneShot) {
+            return (0L..2L).asSequence().mapNotNull { occurrence(today.plusDays(it)) }
+                .firstOrNull { it.isAfter(now) }?.takeIf(::isUnconsumed)
+        }
+        // A skipped weekly occurrence can push the next ring into the following week.
+        return (0L..14L).asSequence()
+            .map { today.plusDays(it) }
+            .filter { it.dayOfWeek in days }
+            .mapNotNull(::occurrence)
+            .firstOrNull { it.isAfter(now) && isUnconsumed(it) }
     }
 
     /** The words the app prints: "Every day" / "Weekdays" / "Mon, Wed, Fri" / "Tomorrow". */

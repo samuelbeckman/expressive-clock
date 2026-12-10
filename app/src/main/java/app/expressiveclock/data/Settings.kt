@@ -26,6 +26,7 @@ data class AlarmSettings(
     val snoozeMinutes: Int = 10,
     val cards24Hour: Boolean = false,
     val weekStart: WeekStart = WeekStart.SYSTEM,
+    val showLabels: Boolean = true,
 )
 
 enum class WorldClockStyle(val label: String) { ANALOGUE("Analogue"), DIGITAL("Digital") }

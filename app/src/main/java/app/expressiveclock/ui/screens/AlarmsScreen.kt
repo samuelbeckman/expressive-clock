@@ -17,6 +17,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -91,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -237,6 +241,7 @@ fun AlarmsScreen(
     editingAlarm: Alarm? = null,
     modifier: Modifier = Modifier,
     widePane: Boolean = false,
+    showLabels: Boolean = true,
 ) {
     // Track how many cards are revealed during first-launch post-onboarding stagger
     var visibleCardsCount by remember(staggerEntranceToken) {
@@ -337,6 +342,7 @@ fun AlarmsScreen(
     }
 
     val windowSizeInfo = LocalAppWindowSizeInfo.current
+    val nextAlarm = rememberNextAlarmDisplay(alarms)
 
     FixedEdgeBlurContainer(
             topInset = contentPadding.calculateTopPadding(),
@@ -382,12 +388,20 @@ fun AlarmsScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = contentPadding,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        item(key = "nextAlarm", span = { GridItemSpan(maxLineSpan) }) {
+                            NextAlarmCountdown(nextAlarm, showLabels = showLabels)
+                        }
                         itemsIndexed(displayedAlarms, key = { _, alarm -> alarm.id }) { index, alarm ->
+                            val rowStart = index - index % columns
+                            val rowEnd = minOf(rowStart + columns, displayedAlarms.size)
+                            val reserveLabelSpace = showLabels &&
+                                (rowStart until rowEnd).any { displayedAlarms[it].label.isNotBlank() }
                             val isCardVisible = alarm.id !in exitingAlarmIds && (index < visibleCardsCount)
                             AnimatedVisibility(
-                                modifier = Modifier.animateItem(
+                                modifier = Modifier
+                                    .padding(top = if (index < columns) 0.dp else 12.dp)
+                                    .animateItem(
                                     placementSpec = spring(
                                         stiffness = 380f,
                                         dampingRatio = 0.68f,
@@ -416,6 +430,8 @@ fun AlarmsScreen(
                             ) {
                                 AlarmTile(
                                     alarm = alarm,
+                                    showLabel = showLabels,
+                                    reserveLabelSpace = reserveLabelSpace,
                                     maxTileWidth = if (columns == 1) 220.dp else Dp.Infinity,
                                     order = order,
                                     selected = alarm.id in selectedIds || (widePane && editingAlarm?.id == alarm.id),
@@ -866,6 +882,8 @@ private const val REFERENCE_CAP_DP = 120f
 private fun AlarmTile(
     alarm: Alarm,
     order: List<DayOfWeek>,
+    showLabel: Boolean,
+    reserveLabelSpace: Boolean,
     selected: Boolean = false,
     showSelectionTick: Boolean = selected,
     inSelectionMode: Boolean = false,
@@ -940,7 +958,14 @@ private fun AlarmTile(
     val hourCap = fit.cap
     val meridiemFit = if (use24h) null else rememberMeridiemFit(meridiem, minutesText, hourCap, ClockFace.WEIGHT_ON)
     val timeToDays = hourCap * MERIDIEM_GAP_FRACTION - SWITCH_TOUCH_INSET_DP.dp - ALARM_DIGIT_BOTTOM_BLEED_DP.dp
-    val tileHeight = inset * 2 + hourCap + timeToDays + SWITCH_ROW_VISIBLE_DP.dp
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val fullLabelHeight = with(LocalDensity.current) { labelStyle.lineHeight.toDp() } + 6.dp
+    val labelHeight by animateDpAsState(
+        targetValue = if (reserveLabelSpace) fullLabelHeight else 0.dp,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "alarmLabelHeight",
+    )
+    val tileHeight = inset * 2 + hourCap + timeToDays + SWITCH_ROW_VISIBLE_DP.dp + labelHeight
 
     Surface(
         color = Color.Transparent,
@@ -979,7 +1004,7 @@ private fun AlarmTile(
                 contentDescription = buildString {
                     if (selected || showSelectionTick) append("Selected, ")
                     append("%d:%02d %s".format(hour12, alarm.time.minute, meridiem))
-                    if (alarm.label.isNotBlank()) append(", ${alarm.label}")
+                    if (showLabel && alarm.label.isNotBlank()) append(", ${alarm.label}")
                     append(", ${alarm.repeatLabel()}")
                     append(if (armed) ", on" else ", off")
                     append(", double tap to edit")
@@ -1058,80 +1083,112 @@ private fun AlarmTile(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = inset),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val scheduleSlidePx = with(LocalDensity.current) { 12.dp.roundToPx() }
-                        AnimatedContent(
-                            targetState = alarm to armed,
-                            // Only a change of mode animates; edits within a mode update in place.
-                            contentKey = { it.first.hasSpecificDate },
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.weight(1f)
-                                .height((SWITCH_ROW_VISIBLE_DP + SWITCH_TOUCH_INSET_DP).dp)
-                                .clipToBounds(),
-                            transitionSpec = {
-                                val direction = if (targetState.first.hasSpecificDate) 1 else -1
-                                ((fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                    slideInVertically(
-                                        // A short, expressive spring: about 2.5 dp of overshoot
-                                        // from 12 dp of travel, settling in roughly 300 ms.
-                                        spring(dampingRatio = .45f, stiffness = 900f,
-                                            visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
-                                    ) { direction * scheduleSlidePx })
-                                    .togetherWith(fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                                        slideOutVertically(
-                                            spring(dampingRatio = 1f, stiffness = 900f,
-                                                visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
-                                        ) { -direction * scheduleSlidePx }))
-                                    // The switch row already reserves 48 dp. Never animate its size.
-                                    .using(null)
-                            },
-                            label = "Alarm schedule label",
-                        ) { (displayedAlarm, displayedArmed) ->
-                            // Read the transition's snapshot so an outgoing weekday run keeps its
-                            // original selection, including when a transition is interrupted.
-                            // Loosen the animated slot's minimum width for the custom weekday
-                            // layout, keeping its ink at the original leading inset on wide cards.
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                                if (displayedAlarm.hasSpecificDate) {
-                                    ScheduledDateLabel(
-                                        alarm = displayedAlarm,
-                                        armed = displayedArmed,
-                                        expired = !displayedArmed && displayedAlarm.specificDate != null && displayedAlarm.dateIssue(dateNow) != null,
-                                        ink = animatedInk,
-                                        weekdayWidth = (tileWidth - inset * 2 - 60.dp).coerceIn(1.dp, DAY_BLOCK_DP.dp),
+                    Column(Modifier.fillMaxWidth()) {
+                        if (labelHeight > 0.dp) {
+                            Box(
+                                Modifier.fillMaxWidth().height(labelHeight).clipToBounds().padding(horizontal = inset),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (alarm.label.isNotBlank()) {
+                                    val scheme = MaterialTheme.colorScheme
+                                    val labelBackground by animateColorAsState(
+                                        targetValue = if (armed || selected) {
+                                            scheme.primary.copy(alpha = .18f).compositeOver(scheme.primaryContainer)
+                                        } else {
+                                            scheme.surfaceContainerHighest
+                                        },
+                                        animationSpec = tween(220),
+                                        label = "alarmLabelBackground",
                                     )
-                                } else DayLetters(displayedAlarm, order, animatedInk, (tileWidth - inset * 2 - 60.dp).coerceIn(1.dp, DAY_BLOCK_DP.dp))
+                                    Text(
+                                        alarm.label,
+                                        modifier = Modifier.wrapContentHeight(unbounded = true)
+                                            .clip(CircleShape)
+                                            .background(labelBackground)
+                                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                                        color = animatedInk,
+                                        style = labelStyle,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
-                        Switch(
-                            checked = armed,
-                            modifier = Modifier.graphicsLayer {
-                                if (windowExpanded) {
-                                    scaleX = .88f
-                                    scaleY = .88f
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = inset),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val scheduleSlidePx = with(LocalDensity.current) { 12.dp.roundToPx() }
+                            AnimatedContent(
+                                targetState = alarm to armed,
+                                // Only a change of mode animates; edits within a mode update in place.
+                                contentKey = { it.first.hasSpecificDate },
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.weight(1f)
+                                    .height((SWITCH_ROW_VISIBLE_DP + SWITCH_TOUCH_INSET_DP).dp)
+                                    .clipToBounds(),
+                                transitionSpec = {
+                                    val direction = if (targetState.first.hasSpecificDate) 1 else -1
+                                    ((fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(
+                                            // A short, expressive spring: about 2.5 dp of overshoot
+                                            // from 12 dp of travel, settling in roughly 300 ms.
+                                            spring(dampingRatio = .45f, stiffness = 900f,
+                                                visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
+                                        ) { direction * scheduleSlidePx })
+                                        .togetherWith(fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                            slideOutVertically(
+                                                spring(dampingRatio = 1f, stiffness = 900f,
+                                                    visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
+                                            ) { -direction * scheduleSlidePx }))
+                                        // The switch row already reserves 48 dp. Never animate its size.
+                                        .using(null)
+                                },
+                                label = "Alarm schedule label",
+                            ) { (displayedAlarm, displayedArmed) ->
+                                // Read the transition's snapshot so an outgoing weekday run keeps its
+                                // original selection, including when a transition is interrupted.
+                                // Loosen the animated slot's minimum width for the custom weekday
+                                // layout, keeping its ink at the original leading inset on wide cards.
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    if (displayedAlarm.hasSpecificDate) {
+                                        ScheduledDateLabel(
+                                            alarm = displayedAlarm,
+                                            armed = displayedArmed,
+                                            expired = !displayedArmed && displayedAlarm.specificDate != null && displayedAlarm.dateIssue(dateNow) != null,
+                                            ink = animatedInk,
+                                            weekdayWidth = (tileWidth - inset * 2 - 60.dp).coerceIn(1.dp, DAY_BLOCK_DP.dp),
+                                        )
+                                    } else DayLetters(displayedAlarm, order, animatedInk, (tileWidth - inset * 2 - 60.dp).coerceIn(1.dp, DAY_BLOCK_DP.dp))
                                 }
-                            },
-                            onCheckedChange = {
-                                if (inSelectionMode) {
-                                    onToggleSelect()
-                                } else {
-                                    onToggle()
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = animatedContainer,
-                                checkedTrackColor = animatedInk,
-                                checkedBorderColor = Color.Transparent,
-                                uncheckedThumbColor = animatedInk,
-                                uncheckedTrackColor = Color.Transparent,
-                                uncheckedBorderColor = animatedInk,
-                            ),
-                        )
+                            }
+                            Switch(
+                                checked = armed,
+                                modifier = Modifier.graphicsLayer {
+                                    if (windowExpanded) {
+                                        scaleX = .88f
+                                        scaleY = .88f
+                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
+                                    }
+                                },
+                                onCheckedChange = {
+                                    if (inSelectionMode) {
+                                        onToggleSelect()
+                                    } else {
+                                        onToggle()
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = animatedContainer,
+                                    checkedTrackColor = animatedInk,
+                                    checkedBorderColor = Color.Transparent,
+                                    uncheckedThumbColor = animatedInk,
+                                    uncheckedTrackColor = Color.Transparent,
+                                    uncheckedBorderColor = animatedInk,
+                                ),
+                            )
+                        }
                     }
                 }
             }

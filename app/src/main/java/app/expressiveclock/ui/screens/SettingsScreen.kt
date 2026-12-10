@@ -1,5 +1,22 @@
 package app.expressiveclock.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Feedback
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import app.expressiveclock.R
 import app.expressiveclock.data.IslandProfile
 import app.expressiveclock.data.IslandCalibration
 import app.expressiveclock.data.calibration
@@ -145,6 +162,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Expand
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -170,6 +188,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -209,6 +229,15 @@ fun SettingsScreen(
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
     var showCalibrationDialog by remember { mutableStateOf(false) }
     var showAccessibilityPromptDialog by remember { mutableStateOf(false) }
+    var showOverlaySettings by rememberSaveable { mutableStateOf(false) }
+    var isAccConnected by remember(context) { mutableStateOf(checkAccessibilityGranted(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isAccConnected = checkAccessibilityGranted(context)
+    }
+    PredictiveBackHandler(enabled = showOverlaySettings) { events ->
+        events.collect { }
+        showOverlaySettings = false
+    }
     val scrollState = rememberScrollState()
     val fadeDistance = with(LocalDensity.current) { 32.dp.toPx() }
     val headerFalloff by animateFloatAsState(
@@ -301,7 +330,7 @@ fun SettingsScreen(
                     .size(52.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer)
-                    .elasticClickable(onClick = onBack),
+                    .elasticClickable(onClick = { if (showOverlaySettings) showOverlaySettings = false else onBack() }),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -312,16 +341,36 @@ fun SettingsScreen(
             }
             Spacer(Modifier.width(18.dp))
             Text(
-                "Settings",
+                if (showOverlaySettings) stringResource(R.string.overlay_settings) else "Settings",
                 style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onBackground,
             )
         }
 
-        SettingsContentLayout(
+        SettingsPageBody(
+            showOverlaySettings = showOverlaySettings,
             modifier = Modifier.weight(1f),
             foldedScroll = scrollState,
             foldedFalloff = headerFalloff,
+            overlayContent = {
+                SettingsCard(title = stringResource(R.string.dynamic_island_section)) {
+                    SettingsNavigateRow(
+                        icon = Icons.Outlined.Tune,
+                        title = stringResource(R.string.position_calibration),
+                        subtitle = stringResource(R.string.position_calibration_description),
+                        onClick = { showCalibrationDialog = true },
+                    )
+                    if (!isAccConnected) {
+                        SettingsDivider()
+                        SettingsNavigateRow(
+                            icon = Icons.Outlined.SettingsBrightness,
+                            title = stringResource(R.string.enable_status_bar_overlay),
+                            subtitle = stringResource(R.string.enable_status_bar_overlay_description),
+                            onClick = { showAccessibilityPromptDialog = true },
+                        )
+                    }
+                }
+            },
         ) { category ->
             if (category == null || category == SettingsCategory.APPEARANCE) SettingsCard(title = "Appearance") {
                 SettingsNavigateRow(
@@ -367,6 +416,16 @@ fun SettingsScreen(
                     title = "Alarm card time format",
                     subtitle = if (settings.alarms.cards24Hour) "24-hour" else "12-hour",
                     onClick = { picker = SettingsPicker.ALARM_CARD_FORMAT },
+                )
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.AutoMirrored.Outlined.Label,
+                    title = stringResource(R.string.show_alarm_labels),
+                    subtitle = stringResource(R.string.show_alarm_labels_description),
+                    checked = settings.alarms.showLabels,
+                    onCheckedChange = { visible ->
+                        onChange { it.copy(alarms = it.alarms.copy(showLabels = visible)) }
+                    },
                 )
                 SettingsDivider()
                 SettingsNavigateRow(
@@ -433,18 +492,13 @@ fun SettingsScreen(
                 SettingsDivider()
                 SettingsNavigateRow(
                     icon = Icons.Rounded.Add,
-                    title = "Timer increment",
-                    subtitle = "Choose how much time is added when extending a timer.",
-                    trailing = formatTimerIncrement(settings.timers.incrementSeconds),
-                    onClick = { picker = SettingsPicker.TIMER_INCREMENT },
-                )
-                SettingsDivider()
-                SettingsNavigateRow(
-                    icon = Icons.Outlined.NotificationsNone,
-                    title = "Background timer increment",
-                    subtitle = "Choose how much time is added from notifications and the Dynamic Island.",
-                    trailing = formatTimerIncrement(settings.timers.backgroundIncrementSeconds),
-                    onClick = { picker = SettingsPicker.BACKGROUND_TIMER_INCREMENT },
+                    title = stringResource(R.string.timer_increments),
+                    subtitle = stringResource(
+                        R.string.timer_increments_summary,
+                        formatTimerIncrement(settings.timers.incrementSeconds),
+                        formatTimerIncrement(settings.timers.backgroundIncrementSeconds),
+                    ),
+                    onClick = { picker = SettingsPicker.TIMER_INCREMENTS },
                 )
                 SettingsDivider()
                 SettingsSwitchRow(
@@ -456,47 +510,45 @@ fun SettingsScreen(
                         onChange { it.copy(timers = it.timers.copy(vibrate = value)) }
                     },
                 )
-                SettingsDivider()
-                val isAccConnected = checkAccessibilityGranted(context)
-                SettingsSwitchRow(
-                    icon = Icons.Outlined.Timer,
-                    title = "Dynamic Island overlay",
-                    subtitle = "Show timer & stopwatch controls over other apps",
-                    checked = settings.theme.dynamicIsland,
-                    onCheckedChange = { enable ->
-                        if (enable) {
-                            onChange { it.copy(theme = it.theme.copy(dynamicIsland = true)) }
-                            if (!isAccConnected) {
-                                showAccessibilityPromptDialog = true
-                            }
-                        } else {
-                            onChange { it.copy(theme = it.theme.copy(dynamicIsland = false)) }
-                        }
-                    },
-                )
-                AnimatedVisibility(
-                    visible = settings.theme.dynamicIsland,
-                    enter = expandVertically(animationSpec = spring(stiffness = 450f, dampingRatio = 0.8f)) + fadeIn(animationSpec = tween(180)),
-                    exit = shrinkVertically(animationSpec = spring(stiffness = 450f, dampingRatio = 0.8f)) + fadeOut(animationSpec = tween(150)),
-                ) {
-                    Column {
-                        SettingsDivider()
-                        SettingsNavigateRow(
-                            icon = Icons.Outlined.Timer,
-                            title = "Position calibration",
-                            subtitle = "Fine-tune horizontal & vertical alignment",
-                            onClick = { showCalibrationDialog = true },
-                        )
-                        if (!isAccConnected) {
+            }
+
+            if (category == null || category == SettingsCategory.TIMERS) {
+                SettingsCard(title = stringResource(R.string.dynamic_island_section), subsection = true) {
+                    SettingsSwitchRow(
+                        icon = DynamicIslandIcon,
+                        title = stringResource(R.string.dynamic_island_overlay),
+                        subtitle = stringResource(R.string.dynamic_island_overlay_description),
+                        checked = settings.theme.dynamicIsland,
+                        onCheckedChange = { enabled ->
+                            onChange { it.copy(theme = it.theme.copy(dynamicIsland = enabled)) }
+                            if (enabled && !isAccConnected) showAccessibilityPromptDialog = true
+                        },
+                        trailingSpacing = 8.dp,
+                    )
+                    AnimatedVisibility(
+                        visible = settings.theme.dynamicIsland,
+                        enter = expandVertically(animationSpec = spring(stiffness = 450f, dampingRatio = 0.8f)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(animationSpec = spring(stiffness = 450f, dampingRatio = 0.8f)) + fadeOut(tween(150)),
+                    ) {
+                        Column {
                             SettingsDivider()
                             SettingsNavigateRow(
-                                icon = Icons.Outlined.Timer,
-                                title = "Enable status bar overlay",
-                                subtitle = "Draw above system status bars via Accessibility",
-                                onClick = { showAccessibilityPromptDialog = true },
+                                icon = Icons.Outlined.Tune,
+                                title = stringResource(R.string.overlay_settings),
+                                subtitle = stringResource(R.string.overlay_settings_description),
+                                onClick = { showOverlaySettings = true },
                             )
                         }
                     }
+                    SettingsDivider()
+                    SettingsNavigateRow(
+                        icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        title = stringResource(R.string.expressive_island),
+                        subtitle = stringResource(R.string.expressive_island_description),
+                        artwork = R.drawable.expressive_island_icon,
+                        trailingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        onClick = { context.openExpressiveIsland() },
+                    )
                 }
             }
 
@@ -593,14 +645,8 @@ fun SettingsScreen(
                     title = "Privacy policy",
                     subtitle = "Read how Expressive Clock handles your data",
                     onClick = {
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://samuelbeckman.github.io/expressive-clock/privacy-policy.html"),
-                        )
-                        runCatching { context.startActivity(intent) }
-                            .onFailure {
-                                Toast.makeText(context, "Couldn't open the privacy policy.", Toast.LENGTH_SHORT).show()
-                            }
+                        context.openSettingsLink("https://samuelbeckman.github.io/expressive-clock/privacy-policy.html",
+                            R.string.privacy_policy_unavailable)
                     },
                 )
                 SettingsDivider()
@@ -609,6 +655,32 @@ fun SettingsScreen(
                     title = "App version",
                     subtitle = "Clock ${app.expressiveclock.BuildConfig.VERSION_NAME}",
                     onClick = {},
+                )
+            }
+
+            if (category == null || category == SettingsCategory.ABOUT) SettingsCard(
+                title = stringResource(R.string.contact_and_support),
+                subsection = true,
+            ) {
+                SettingsNavigateRow(
+                    icon = Icons.Outlined.Email,
+                    title = stringResource(R.string.contact_support),
+                    subtitle = stringResource(R.string.contact_support_description),
+                    onClick = { context.composeSupportEmail() },
+                )
+                SettingsDivider()
+                SettingsNavigateRow(
+                    icon = Icons.Outlined.BugReport,
+                    title = stringResource(R.string.report_bug),
+                    subtitle = stringResource(R.string.report_bug_description),
+                    onClick = { context.openSettingsLink(CLOCK_ISSUES_URL) },
+                )
+                SettingsDivider()
+                SettingsNavigateRow(
+                    icon = Icons.Outlined.Feedback,
+                    title = stringResource(R.string.request_feature),
+                    subtitle = stringResource(R.string.request_feature_description),
+                    onClick = { context.openSettingsLink(CLOCK_ISSUES_URL) },
                 )
             }
 
@@ -671,23 +743,17 @@ fun SettingsScreen(
                     picker = null
                 },
             )
-            SettingsPicker.TIMER_INCREMENT -> SinglePresetEditDialog(
-                title = "Timer increment",
-                initialSeconds = settings.timers.incrementSeconds,
-                increment = true,
+            SettingsPicker.TIMER_INCREMENTS -> TimerIncrementsDialog(
+                inAppSeconds = settings.timers.incrementSeconds,
+                backgroundSeconds = settings.timers.backgroundIncrementSeconds,
                 onDismiss = { picker = null },
-                onConfirm = { seconds ->
-                    onChange { it.copy(timers = it.timers.copy(incrementSeconds = seconds)) }
-                    picker = null
-                },
-            )
-            SettingsPicker.BACKGROUND_TIMER_INCREMENT -> SinglePresetEditDialog(
-                title = "Background timer increment",
-                initialSeconds = settings.timers.backgroundIncrementSeconds,
-                increment = true,
-                onDismiss = { picker = null },
-                onConfirm = { seconds ->
-                    onChange { it.copy(timers = it.timers.copy(backgroundIncrementSeconds = seconds)) }
+                onConfirm = { inApp, background ->
+                    onChange {
+                        it.copy(timers = it.timers.copy(
+                            incrementSeconds = inApp,
+                            backgroundIncrementSeconds = background,
+                        ))
+                    }
                     picker = null
                 },
             )
@@ -782,11 +848,55 @@ private enum class SettingsCategory(val title: String, val subtitle: String, val
     ALARMS("Alarms", "Silence, snooze and calendar", Icons.Outlined.NotificationsNone),
     TIMERS("Timers", "Sounds, presets and vibration", Icons.Outlined.HourglassEmpty),
     MISCELLANEOUS("Miscellaneous", "Startup page and setup", Icons.Outlined.Home),
-    ABOUT("About", "Updates and privacy", Icons.Outlined.Info),
+    ABOUT("About", "Updates, privacy and support", Icons.Outlined.Info),
 }
 
 // Only the expanded presentation changes; the same controls and callbacks serve both layouts.
 private val LocalSettingsCategory = staticCompositionLocalOf<SettingsCategory?> { null }
+
+@Composable
+private fun SettingsPageBody(
+    showOverlaySettings: Boolean,
+    foldedScroll: ScrollState,
+    foldedFalloff: Float,
+    modifier: Modifier,
+    overlayContent: @Composable () -> Unit,
+    content: @Composable (SettingsCategory?) -> Unit,
+) {
+    val savedState = rememberSaveableStateHolder()
+    AnimatedContent(
+        targetState = showOverlaySettings,
+        modifier = modifier.fillMaxWidth(),
+        transitionSpec = {
+            val direction = if (targetState) 1 else -1
+            (fadeIn(tween(220)) + slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) {
+                direction * it / 8
+            }) togetherWith (fadeOut(tween(150)) + slideOutHorizontally(tween(220)) {
+                -direction * it / 8
+            })
+        },
+        label = "settingsSubpage",
+    ) { overlay ->
+        if (overlay) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth()) { overlayContent() }
+                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+            }
+        } else {
+            savedState.SaveableStateProvider("mainSettings") {
+                SettingsContentLayout(
+                    modifier = Modifier.fillMaxSize(),
+                    foldedScroll = foldedScroll,
+                    foldedFalloff = foldedFalloff,
+                    content = content,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettingsContentLayout(
@@ -1345,7 +1455,7 @@ private fun OverlayCalibrationDialog(
     }
 }
 
-private enum class SettingsPicker { ALARM_CARD_FORMAT, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, TIMER_INCREMENT, BACKGROUND_TIMER_INCREMENT, STARTUP_PAGE, WORLD_STYLE }
+private enum class SettingsPicker { ALARM_CARD_FORMAT, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, TIMER_INCREMENTS, STARTUP_PAGE, WORLD_STYLE }
 
 @Composable
 private fun DefaultStartupPageDialog(
@@ -1394,12 +1504,16 @@ private fun DefaultStartupPageDialog(
 @Composable
 private fun SettingsCard(
     title: String,
+    subsection: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val category = LocalSettingsCategory.current
     if (category != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
+            if (subsection) {
+                Text(title, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+            } else Row(
                 Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1444,6 +1558,8 @@ private fun SettingsNavigateRow(
     subtitle: String? = null,
     subtitleContent: (@Composable () -> Unit)? = null,
     trailing: String? = null,
+    artwork: Int? = null,
+    trailingIcon: ImageVector = Icons.Rounded.ChevronRight,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1455,7 +1571,12 @@ private fun SettingsNavigateRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingIcon(icon)
+        if (artwork == null) {
+            SettingIcon(icon)
+        } else {
+            Image(painterResource(artwork), contentDescription = null,
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)))
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -1473,6 +1594,7 @@ private fun SettingsNavigateRow(
                 )
             }
         }
+        if (artwork != null) Spacer(Modifier.width(10.dp))
         if (trailing != null) {
             Box(
                 modifier = Modifier
@@ -1488,9 +1610,10 @@ private fun SettingsNavigateRow(
             }
         } else {
             Icon(
-                Icons.Rounded.ChevronRight,
+                trailingIcon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = if (artwork != null) Modifier.size(20.dp) else Modifier,
             )
         }
     }
@@ -1502,6 +1625,7 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    trailingSpacing: Dp = 0.dp,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -1527,9 +1651,21 @@ private fun SettingsSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Spacer(Modifier.width(trailingSpacing))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+private val DynamicIslandIcon = ImageVector.Builder("Dynamic Island", 24.dp, 24.dp, 24f, 24f)
+    .path(fill = SolidColor(Color.Black)) {
+        moveTo(6f, 7f)
+        horizontalLineTo(18f)
+        arcTo(5f, 5f, 0f, false, true, 18f, 17f)
+        horizontalLineTo(6f)
+        arcTo(5f, 5f, 0f, false, true, 6f, 7f)
+        close()
+    }
+    .build()
 
 @Composable
 private fun SettingIcon(icon: ImageVector) {
@@ -1853,18 +1989,99 @@ fun TimerPresetsDialog(
 }
 
 @Composable
+private fun TimerIncrementsDialog(
+    inAppSeconds: Int,
+    backgroundSeconds: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    var inAppMinutes by rememberSaveable { mutableStateOf((inAppSeconds / 60).toString()) }
+    var inAppRemainder by rememberSaveable { mutableStateOf((inAppSeconds % 60).toString()) }
+    var backgroundMinutes by rememberSaveable { mutableStateOf((backgroundSeconds / 60).toString()) }
+    var backgroundRemainder by rememberSaveable { mutableStateOf((backgroundSeconds % 60).toString()) }
+    val inApp = parseTimerIncrement(inAppMinutes, inAppRemainder)
+    val background = parseTimerIncrement(backgroundMinutes, backgroundRemainder)
+    val inputHandoff = rememberPresetInputHandoff()
+
+    AlertDialog(
+        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
+        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.timer_increments)) },
+        confirmButton = {
+            TextButton(
+                enabled = inApp != null && background != null,
+                onClick = { if (inApp != null && background != null) onConfirm(inApp, background) },
+            ) { Text(stringResource(R.string.timer_increments_done)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) } },
+        text = {
+            InterceptPlatformTextInput(inputHandoff) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    IncrementSectionHeading(R.string.timer_increment_in_app, R.string.timer_increment_in_app_description)
+                    DurationPickerControls(
+                        minText = inAppMinutes, secText = inAppRemainder,
+                        onMinutesChange = { inAppMinutes = it }, onSecondsChange = { inAppRemainder = it },
+                        selectedSeconds = inApp, increment = true,
+                    )
+                    HorizontalDivider()
+                    IncrementSectionHeading(R.string.timer_increment_background, R.string.timer_increment_background_description)
+                    DurationPickerControls(
+                        minText = backgroundMinutes, secText = backgroundRemainder,
+                        onMinutesChange = { backgroundMinutes = it }, onSecondsChange = { backgroundRemainder = it },
+                        selectedSeconds = background, increment = true,
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun IncrementSectionHeading(title: Int, subtitle: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+        Text(stringResource(subtitle), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun SinglePresetEditDialog(
     title: String,
     initialSeconds: Int,
-    increment: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
     var minText by remember { mutableStateOf((initialSeconds / 60).toString()) }
     var secText by remember { mutableStateOf((initialSeconds % 60).toString()) }
+    val total = (minText.toIntOrNull() ?: 0) * 60 + (secText.toIntOrNull() ?: 0)
+    val inputHandoff = rememberPresetInputHandoff()
 
+    AlertDialog(
+        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
+        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        confirmButton = { TextButton(onClick = { onConfirm(total.coerceIn(1, 86399)) }) { Text("Set") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        text = {
+            InterceptPlatformTextInput(inputHandoff) {
+                DurationPickerControls(minText, secText, { minText = it }, { secText = it },
+                    selectedSeconds = total, increment = false)
+            }
+        },
+    )
+}
+
+@Composable
+private fun rememberPresetInputHandoff(): PlatformTextInputInterceptor {
     val inputScope = rememberCoroutineScope()
-    val inputHandoff = remember(inputScope) {
+    return remember(inputScope) {
         PlatformTextInputInterceptor { request, nextHandler ->
             // Keep the old session alive until the next field can take it over. Otherwise
             // a focus transfer can flush a keyboard hide before the new input starts.
@@ -1879,10 +2096,21 @@ internal fun SinglePresetEditDialog(
             }
         }
     }
+}
 
+@Composable
+private fun DurationPickerControls(
+    minText: String,
+    secText: String,
+    onMinutesChange: (String) -> Unit,
+    onSecondsChange: (String) -> Unit,
+    selectedSeconds: Int?,
+    increment: Boolean,
+) {
     val quickOptions = remember(increment) {
-        if (increment) listOf(5, 10, 15, 30, 60, 120, 300).map { it to formatPresetLabel(it) }
-        else listOf(
+        if (increment) {
+            listOf(5, 10, 15, 30, 60, 120, 300).map { it to formatPresetLabel(it) }
+        } else listOf(
             15 to "15s",
             30 to "30s",
             60 to "1 min",
@@ -1898,91 +2126,55 @@ internal fun SinglePresetEditDialog(
         )
     }
 
-    val minutes = minText.toIntOrNull() ?: 0
-    val seconds = secText.toIntOrNull() ?: 0
-    val total = minutes * 60 + seconds
-    val confirmedSeconds = if (increment) parseTimerIncrement(minText, secText)
-        else total.coerceIn(1, 86399)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PresetNumberField(minText, onMinutesChange, "Minutes", 3, Modifier.weight(1f))
+            PresetNumberField(secText, onSecondsChange, "Seconds", 2, Modifier.weight(1f),
+                isError = increment && (secText.toIntOrNull() ?: 0) > 59)
+        }
 
-    AlertDialog(
-        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
-        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        confirmButton = {
-            TextButton(
-                enabled = confirmedSeconds != null,
-                onClick = { confirmedSeconds?.let(onConfirm) },
+        Text(
+            "Quick options",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        HorizontalEdgeBlurContainer(fadeLength = 16.dp) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
             ) {
-                Text("Set")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                InterceptPlatformTextInput(inputHandoff) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PresetNumberField(
-                        value = minText, onValueChange = { minText = it },
-                        label = "Minutes", maxLength = 3, modifier = Modifier.weight(1f),
-                    )
-                    PresetNumberField(
-                        value = secText, onValueChange = { secText = it },
-                        label = "Seconds", maxLength = 2, modifier = Modifier.weight(1f),
-                        isError = increment && seconds > 59,
-                    )
-                }
-
-                }
-
-                Text(
-                    "Quick options",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                HorizontalEdgeBlurContainer(fadeLength = 16.dp) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        items(quickOptions) { (secs, label) ->
-                            val isSelected = (if (increment) confirmedSeconds else total) == secs
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceContainerHighest
-                                    )
-                                    .selectable(selected = isSelected) {
-                                        minText = (secs / 60).toString()
-                                        secText = (secs % 60).toString()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurface,
-                                )
+                items(quickOptions) { (seconds, label) ->
+                    val isSelected = selectedSeconds == seconds
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                            .selectable(selected = isSelected) {
+                                onMinutesChange((seconds / 60).toString())
+                                onSecondsChange((seconds % 60).toString())
                             }
-                        }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

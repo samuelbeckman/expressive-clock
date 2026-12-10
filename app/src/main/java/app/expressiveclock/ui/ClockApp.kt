@@ -392,6 +392,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                         val alarmCards: @Composable (Modifier, Boolean, PaddingValues) -> Unit = { layout, single, insets ->
                             CompositionLocalProvider(LocalAlarmCards24Hour provides settings.alarms.cards24Hour) {
                                 AlarmsScreen(alarms = alarms, weekStart = settings.alarms.weekStart,
+                                    showLabels = settings.alarms.showLabels,
                                     staggerEntranceToken = isPostOnboardingStaggerToken,
                                     onStaggerConsumed = { isPostOnboardingStaggerToken = 0 },
                                     onToggle = { vm.toggleAlarm(it, ::confirmAlarm, onInvalid = { rejected -> editing = rejected; alarmEditorRequest++ }) },
