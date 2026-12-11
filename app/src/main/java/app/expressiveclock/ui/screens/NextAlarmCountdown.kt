@@ -68,8 +68,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.DecimalStyle
+import app.expressiveclock.core.alarmTimeText
 
 internal data class NextAlarmDisplay(val occurrence: NextAlarmOccurrence, val remaining: Duration)
 
@@ -196,12 +195,8 @@ internal fun NextAlarmCountdown(display: NextAlarmDisplay?, showLabels: Boolean)
 private fun NextAlarmDigitalTime(time: ZonedDateTime, ink: Color, digitsWidth: Dp) {
     val locale = Locale.current.platformLocale
     val use24h = LocalAlarmCards24Hour.current
-    val digits = remember(time, use24h, locale) {
-        time.format(DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "hh:mm", locale)
-            .withDecimalStyle(DecimalStyle.of(locale)))
-    }
-    val meridiem = if (use24h) "" else remember(time, locale) {
-        time.format(DateTimeFormatter.ofPattern("a", locale)).uppercase(locale)
+    val (digits, meridiem) = remember(time, use24h, locale) {
+        alarmTimeText(time.toLocalTime(), use24h, locale)
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

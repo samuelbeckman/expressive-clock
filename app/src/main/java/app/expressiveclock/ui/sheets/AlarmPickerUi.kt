@@ -1,7 +1,8 @@
 package app.expressiveclock.ui.sheets
 
+import androidx.compose.ui.graphics.compositeOver
 import app.expressiveclock.ui.responsive.persistentScrollEdges
-import app.expressiveclock.ui.screens.progressiveListEdgeMask
+import app.expressiveclock.ui.progressiveFalloffs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +63,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -246,7 +246,7 @@ fun AlarmPickerSheetContent(
         val bodyScroll = rememberScrollState()
         CompositionLocalProvider(LocalBringIntoViewSpec provides AlarmNameBringIntoViewSpec) {
         Column(Modifier.weight(1f, fill = false)
-            .persistentScrollEdges(bodyScroll),
+            .persistentScrollEdges(bodyScroll, MaterialTheme.colorScheme.surface),
             horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(8.dp))
 
@@ -490,7 +490,12 @@ private fun AlarmWheel(
                 vertical = (viewportHeight - TickerItemHeight) / 2,
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp),
-            modifier = Modifier.fillMaxSize().progressiveListEdgeMask(1f, 1f),
+            modifier = Modifier.fillMaxSize().progressiveFalloffs(
+                background = MaterialTheme.colorScheme.primary.copy(alpha = .055f)
+                    .compositeOver(MaterialTheme.colorScheme.surface),
+                startBand = 46.dp,
+                endBand = 46.dp,
+            ),
         ) {
             items(
                 count = values.size * cycleCount,
@@ -523,32 +528,6 @@ private fun AlarmWheel(
             }
         }
 
-        // Fade the list into the sheet background at the top and bottom while leaving the fixed
-        // selection frame untouched.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to MaterialTheme.colorScheme.surface,
-                        1f to MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                    )
-                ),
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                        1f to MaterialTheme.colorScheme.surface,
-                    )
-                ),
-        )
     }
 }
 

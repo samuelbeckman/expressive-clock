@@ -91,10 +91,11 @@ object Notifications {
             .addAction(
                 0,
                 if (running) "Pause" else "Resume",
-                broadcast(context, ClockActionReceiver.ACTION_TIMER_TOGGLE, 20),
+                broadcast(context, if (running) ClockActionReceiver.ACTION_TIMER_PAUSE
+                    else ClockActionReceiver.ACTION_TIMER_RESUME, 20, timer.id),
             )
-            .addAction(0, "+${formatTimerIncrement(incrementSeconds)}", broadcast(context, ClockActionReceiver.ACTION_TIMER_ADD, 21))
-            .addAction(0, "Cancel", broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 22))
+            .addAction(0, "+${formatTimerIncrement(incrementSeconds)}", broadcast(context, ClockActionReceiver.ACTION_TIMER_ADD, 21, timer.id))
+            .addAction(0, "Cancel", broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 22, timer.id))
 
         if (running) {
             // The platform ticks this. `when` is the moment it reaches zero.
@@ -107,7 +108,7 @@ object Notifications {
                 .setShowWhen(false)
                 .setContentText("Paused · ${timer.pausedRemaining.clockFormat()}")
         }
-        post(context, ID_TIMER, b.build())
+        postActivity(context, ID_TIMER, b, running)
     }
 
     fun hideTimer(context: Context) {
@@ -149,7 +150,7 @@ object Notifications {
                 .setShowWhen(false)
                 .setContentText(sw.accumulated.clockFormat(withHours = true))
         }
-        post(context, ID_STOPWATCH, b.build())
+        postActivity(context, ID_STOPWATCH, b, sw.running)
     }
 
     fun hideStopwatch(context: Context) {
@@ -172,12 +173,19 @@ object Notifications {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    fun broadcast(context: Context, action: String, requestCode: Int, id: Long = 0L): PendingIntent =
+    fun broadcast(context: Context, action: String, requestCode: Int, id: Long = -1L, token: String? = null): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             requestCode,
             Intent(context, ClockActionReceiver::class.java).setAction(action)
-                .putExtra(AlarmReceiver.EXTRA_ID, id),
+                .putExtra(AlarmReceiver.EXTRA_ID, id).apply {
+                    if (token != null) {
+                        data = android.net.Uri.parse("expressiveclock://ring/$token")
+                        putExtra(AlarmService.EXTRA_RING_TOKEN, token)
+                    } else if (id != -1L) {
+                        data = android.net.Uri.parse("expressiveclock://timer/$id")
+                    }
+                },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -189,6 +197,22 @@ object Notifications {
      * Checking here once is cheaper than a try/catch at every call site and it fails the way it
      * should: the alarm still rings, it is just not announced.
      */
+    private fun postActivity(context: Context, id: Int, builder: NotificationCompat.Builder, running: Boolean) {
+        if (running && Build.VERSION.SDK_INT >= 36) {
+            val manager = context.getSystemService<NotificationManager>()
+            if (manager?.canPostPromotedNotifications() == true) {
+                builder.setRequestPromotedOngoing(true)
+                val candidate = builder.build()
+                if (candidate.hasPromotableCharacteristics()) {
+                    post(context, id, candidate)
+                    return
+                }
+                builder.setRequestPromotedOngoing(false)
+            }
+        }
+        post(context, id, builder.build())
+    }
+
     private fun post(context: Context, id: Int, n: android.app.Notification) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return

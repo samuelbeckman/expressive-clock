@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -31,7 +30,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.map
@@ -42,7 +40,8 @@ import app.expressiveclock.ui.screens.WidePill
 import app.expressiveclock.ui.theme.ClockFace
 import app.expressiveclock.ui.theme.ClockTheme
 import app.expressiveclock.ui.theme.Numerals
-import java.time.LocalTime
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 /**
  * The screen a ringing alarm puts in front of you.
@@ -89,12 +88,21 @@ class AlarmRingActivity : ComponentActivity() {
         }
 
         val id = intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L)
+        val token = intent.getStringExtra(AlarmService.EXTRA_RING_TOKEN)
+        if (token == null || AlarmService.ringingAlarm.value != token) {
+            finish()
+            return
+        }
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty()
         val store = ClockStore(applicationContext)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
+
+        lifecycleScope.launch {
+            AlarmService.ringingAlarm.collect { if (it != token) finish() }
+        }
 
         setContent {
             val settingsFlow = androidx.compose.runtime.remember(store) { store.settings.map { it as ClockSettings? } }
@@ -105,12 +113,13 @@ class AlarmRingActivity : ComponentActivity() {
                     Ringing(
                         label = label,
                         snoozeMinutes = settings.alarms.snoozeMinutes,
+                        is24Hour = app.expressiveclock.ui.remember24HourFormat(settings.alarms.hourFormat),
                         onSnooze = {
-                            sendBroadcast(action(ClockActionReceiver.ACTION_SNOOZE, id))
+                            sendBroadcast(action(ClockActionReceiver.ACTION_SNOOZE, id, token))
                             finish()
                         },
                         onDismiss = {
-                            sendBroadcast(action(ClockActionReceiver.ACTION_DISMISS, id))
+                            sendBroadcast(action(ClockActionReceiver.ACTION_DISMISS, id, token))
                             finish()
                         },
                     )
@@ -119,23 +128,26 @@ class AlarmRingActivity : ComponentActivity() {
         }
     }
 
-    private fun action(name: String, id: Long) =
+    private fun action(name: String, id: Long, token: String) =
         Intent(this, ClockActionReceiver::class.java)
             .setPackage(packageName)
             .setAction(name)
             .putExtra(AlarmReceiver.EXTRA_ID, id)
+            .putExtra(AlarmService.EXTRA_RING_TOKEN, token)
 
     companion object {
         const val EXTRA_LABEL = "label"
 
-        fun intent(context: Context, id: Long, label: String): PendingIntent =
+        fun intent(context: Context, id: Long, label: String, token: String): PendingIntent =
             PendingIntent.getActivity(
                 context,
                 id.toInt(),
                 Intent(context, AlarmRingActivity::class.java)
                     .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     .putExtra(AlarmReceiver.EXTRA_ID, id)
-                    .putExtra(EXTRA_LABEL, label),
+                    .putExtra(EXTRA_LABEL, label)
+                    .putExtra(AlarmService.EXTRA_RING_TOKEN, token)
+                    .setData(android.net.Uri.parse("expressiveclock://ring/$token")),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
     }
@@ -145,19 +157,14 @@ class AlarmRingActivity : ComponentActivity() {
 private fun Ringing(
     label: String,
     snoozeMinutes: Int,
+    is24Hour: Boolean,
     onSnooze: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val now by rememberWallTicker()
-    val time = LocalTime.now()
-    val context = LocalContext.current
-    val is24Hour = app.expressiveclock.ui.rememberSystem24HourFormat()
-
-    val formattedTime = if (is24Hour) {
-        "%02d:%02d".format(time.hour, time.minute)
-    } else {
-        "%02d:%02d".format((time.hour % 12).takeIf { it != 0 } ?: 12, time.minute)
-    }
+    val time = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+    val locale = androidx.compose.ui.text.intl.Locale.current.platformLocale
+    val formattedTime = app.expressiveclock.core.alarmTimeText(time, is24Hour, locale)
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
     val compact = maxHeight < 600.dp
@@ -179,13 +186,16 @@ private fun Ringing(
         Spacer(Modifier.height(if (compact) 8.dp else 28.dp))
         // The same ultra-condensed face the grid uses, at the size a room-across glance needs.
         Numerals(
-            text = formattedTime,
+            text = formattedTime.digits,
             capHeight = if (compact) 64.dp else 132.dp,
             color = MaterialTheme.colorScheme.primary,
             width = ClockFace.CONDENSED,
             weight = ClockFace.WEIGHT_ON,
             tracking = ClockFace.CONDENSED_TRACKING,
         )
+        if (formattedTime.meridiem.isNotEmpty()) {
+            Text(formattedTime.meridiem, style = MaterialTheme.typography.titleLarge)
+        }
         }
         Spacer(Modifier.height(if (compact) 12.dp else 56.dp))
         WidePill(

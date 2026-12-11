@@ -40,7 +40,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.expressiveclock.core.WorldCity
-import app.expressiveclock.ui.rememberSystem24HourFormat
 import app.expressiveclock.ui.MechanicalText
 import app.expressiveclock.ui.WorldClockDigitalReadout
 import app.expressiveclock.ui.theme.WorldClockType
@@ -94,10 +93,17 @@ internal fun worldClockDetailsTop(dial: Dp, progress: Float, use24h: Boolean): D
 }
 
 @Composable
-internal fun WorldClockHeader(city: WorldCity, now: Long, dialSize: Dp, collapse: Float, detailsHeight: Dp = 100.dp, showDetails: Boolean = true) {
+internal fun WorldClockHeader(
+    city: WorldCity,
+    now: Long,
+    dialSize: Dp,
+    collapse: Float,
+    detailsHeight: Dp = 100.dp,
+    showDetails: Boolean = true,
+    use24h: Boolean,
+) {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val local = city.timeAt(now)
-    val use24h = rememberSystem24HourFormat()
     val primary = MaterialTheme.colorScheme.primary
     val foreground = MaterialTheme.colorScheme.onSurface
     val description = local.format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))

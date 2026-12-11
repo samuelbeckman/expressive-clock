@@ -8,7 +8,7 @@ class StartupNavigationTest {
         for (page in Tab.entries) {
             assertNull(resolveStartupNavigation(null, null, 0, null, false, page).tab)
             assertEquals(page, resolveStartupNavigation(null, null, 0, null, true, page).tab)
-            assertEquals(Tab.WORLD, resolveStartupNavigation(Tab.WORLD, null, 0, null, true, page).tab)
+            assertEquals(Tab.WORLD, resolveStartupNavigation(Tab.WORLD, null, 0, 0, true, page).tab)
         }
     }
 
@@ -24,8 +24,12 @@ class StartupNavigationTest {
         }
     }
 
-    @Test fun launcherAndUnknownIntentsPreserveCurrentSelection() {
-        for (key in listOf(null, "unknown"))
-            assertEquals(Tab.WORLD, resolveStartupNavigation(Tab.WORLD, key, 8, 7, true, Tab.ALARMS).tab)
+    @Test fun newGenericEntryUsesDefaultAndRestorationKeepsCurrentSelection() {
+        for (key in listOf(null, "unknown")) {
+            assertEquals(StartupNavigation(Tab.ALARMS, 8L),
+                resolveStartupNavigation(Tab.WORLD, key, 8, 7, true, Tab.ALARMS))
+            assertEquals(StartupNavigation(Tab.WORLD, 8L),
+                resolveStartupNavigation(Tab.WORLD, key, 8, 8, true, Tab.ALARMS))
+        }
     }
 }

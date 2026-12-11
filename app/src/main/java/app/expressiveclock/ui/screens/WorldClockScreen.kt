@@ -37,7 +37,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import app.expressiveclock.data.HourFormat
 import app.expressiveclock.data.WorldClockSettings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,11 +87,7 @@ fun WorldClockScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val use24h = when (settings.hourFormat) {
-        HourFormat.SYSTEM -> app.expressiveclock.ui.rememberSystem24HourFormat()
-        HourFormat.H12 -> false
-        HourFormat.H24 -> true
-    }
+    val use24h = app.expressiveclock.ui.remember24HourFormat(settings.hourFormat)
     val measurer = rememberTextMeasurer()
     LazyColumn(
         modifier = modifier.fillMaxSize(),

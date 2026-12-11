@@ -1,5 +1,7 @@
 package app.expressiveclock.ui.sheets
 
+import app.expressiveclock.ui.progressiveFalloffs
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -140,8 +142,16 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
                     focused = it.isFocused
                     if (it.isFocused) searching = true
                 })
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, bottom = 20.dp),
+            val resultsState = rememberLazyListState()
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp).progressiveFalloffs(
+                    background = MaterialTheme.colorScheme.surface,
+                    startBand = 20.dp,
+                    endBand = 20.dp,
+                    enabled = { resultsState.canScrollForward || resultsState.canScrollBackward },
+                ),
+                state = resultsState,
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { Text(if (query.isBlank()) "Suggested Cities" else "Search Results",
                     style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

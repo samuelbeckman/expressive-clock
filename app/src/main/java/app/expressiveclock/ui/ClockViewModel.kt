@@ -12,7 +12,6 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.expressiveclock.alarm.AlarmScheduler
-import app.expressiveclock.alarm.AlarmService
 import app.expressiveclock.alarm.Notifications
 import app.expressiveclock.alarm.TimerScheduler
 import app.expressiveclock.core.Alarm
@@ -27,6 +26,7 @@ import app.expressiveclock.core.dateIssue
 import app.expressiveclock.core.preservingDismissal
 import app.expressiveclock.data.ClockSettings
 import app.expressiveclock.data.ClockStore
+import app.expressiveclock.data.DefaultStartupPage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -132,6 +132,11 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /* ── Settings ───────────────────────────────────────────────────────────────────────────── */
+
+    internal fun rememberPrimaryPage(tab: Tab) {
+        val page = DefaultStartupPage.entries.firstOrNull { it.tabKey == tab.key } ?: return
+        viewModelScope.launch { store.update { it.copy(lastPrimaryPage = page) } }
+    }
 
     fun updateSettings(block: (ClockSettings) -> ClockSettings) {
         viewModelScope.launch {
@@ -288,19 +293,11 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
             deadlineElapsedMillis = SystemClock.elapsedRealtime() + total.toMillis(),
         )
         timerDigits = ""
-        store.putTimer(t)
-        TimerScheduler.sync(ctx, t)
+        TimerScheduler.start(ctx, store, t)
     }
 
     fun pauseOrResumeTimer() = viewModelScope.launch {
-        val t = store.timerNow() ?: return@launch
-        val now = SystemClock.elapsedRealtime()
-        val next = when (t.state) {
-            TimerState.RUNNING -> t.copy(state = TimerState.PAUSED, pausedRemaining = t.remaining(now))
-            else -> t.copy(state = TimerState.RUNNING, deadlineElapsedMillis = now + t.pausedRemaining.toMillis())
-        }
-        store.putTimer(next)
-        TimerScheduler.sync(ctx, next)
+        TimerScheduler.toggle(ctx, store)
     }
 
     fun extendTimer() = viewModelScope.launch {
@@ -308,9 +305,7 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelTimer() = viewModelScope.launch {
-        AlarmService.stop(ctx)
-        store.putTimer(null)
-        TimerScheduler.sync(ctx, null)
+        TimerScheduler.cancel(ctx, store)
     }
 
     /* ── Stopwatch ──────────────────────────────────────────────────────────────────────────── */

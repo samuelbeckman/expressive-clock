@@ -5,6 +5,7 @@ import android.media.*
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import app.expressiveclock.R
 import kotlinx.coroutines.*
@@ -15,6 +16,7 @@ internal class AlarmAudio(private val context: Context, private val looping: Boo
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     private val audio = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
+    private var rampMillis = 0L
     var onFinished: (() -> Unit)? = null
     var onStarted: ((String) -> Unit)? = null
     var onFallback: (() -> Unit)? = null
@@ -37,9 +39,24 @@ internal class AlarmAudio(private val context: Context, private val looping: Boo
             media.setAudioAttributes(attributes)
             media.isLooping = looping
             val handler = Handler(Looper.getMainLooper())
+            val duration = rampMillis
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             var onFailure: (() -> Unit)? = null
             var timeout: Runnable? = null
+            var startedAt: Long? = null
+            val ramp = object : Runnable {
+                override fun run() {
+                    val start = startedAt ?: return
+                    val gain = alarmPlaybackGain(SystemClock.elapsedRealtime() - start, duration)
+                    try {
+                        media.setVolume(gain, gain)
+                        if (gain < 1f) handler.postDelayed(this, 50)
+                    } catch (error: RuntimeException) {
+                        Log.w("AlarmAudio", "Unable to adjust alarm playback gain", error)
+                        runCatching { media.setVolume(1f, 1f) }
+                    }
+                }
+            }
             return object : SoundPlayback.Player {
                 override fun prepare(ready: () -> Unit, failed: () -> Unit) {
                     onFailure = failed
@@ -67,14 +84,38 @@ internal class AlarmAudio(private val context: Context, private val looping: Boo
                         } finally { runCatching { descriptor?.close() } }
                     }
                 }
-                override fun start() { runCatching { media.start(); Log.i("AlarmAudio", "Playback started on alarm stream"); onStarted?.invoke(source) }.onFailure { onFallback?.invoke(); onFailure?.invoke() } }
-                override fun pause() { runCatching { media.pause() } }
-                override fun release() { timeout?.let(handler::removeCallbacks); scope.cancel(); media.release() }
+                override fun start() {
+                    if (duration > 0) {
+                        if (startedAt == null) startedAt = SystemClock.elapsedRealtime()
+                        handler.removeCallbacks(ramp)
+                        ramp.run()
+                    }
+                    runCatching {
+                        media.start()
+                        Log.i("AlarmAudio", "Playback started on alarm stream")
+                        onStarted?.invoke(source)
+                    }.onFailure {
+                        handler.removeCallbacks(ramp)
+                        onFallback?.invoke()
+                        onFailure?.invoke()
+                    }
+                }
+                override fun pause() {
+                    handler.removeCallbacks(ramp)
+                    runCatching { media.pause() }
+                }
+                override fun release() {
+                    handler.removeCallbacks(ramp)
+                    timeout?.let(handler::removeCallbacks)
+                    scope.cancel()
+                    media.release()
+                }
             }
         }
         override fun exhausted() { Log.e("AlarmAudio", "No playable alarm source"); onFallback?.invoke() }
     })
-    fun play(uri: String?) {
+    fun play(uri: String?, rampSeconds: Int = 0) {
+        rampMillis = rampSeconds * 1_000L
         if (uri == app.expressiveclock.data.SILENT) { stop(); return }
         playback.play(listOfNotNull(uri,
             runCatching { RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)?.toString() }.getOrNull(),
@@ -84,4 +125,10 @@ internal class AlarmAudio(private val context: Context, private val looping: Boo
     fun pause(): Unit { playback.pause() }
     fun resume(): Unit { playback.resume() }
     fun stop(): Unit { playback.stop() }
+}
+
+internal fun alarmPlaybackGain(elapsedMillis: Long, durationMillis: Long): Float {
+    if (durationMillis <= 0) return 1f
+    val progress = elapsedMillis.coerceIn(0, durationMillis).toFloat() / durationMillis
+    return 0.07f + 0.93f * progress * progress
 }

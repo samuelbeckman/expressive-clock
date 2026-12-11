@@ -244,10 +244,16 @@ private fun Preferences.backgroundTimerIncrementSeconds(): Int =
 
 internal fun Preferences.toSettings() = ClockSettings(
     alarms = AlarmSettings(
+        volumeRamp = enumOr(this[stringPreferencesKey("alarmVolumeRamp")], AlarmVolumeRamp.OFF),
         silenceAfterMinutes = this[intPreferencesKey("silenceAfter")] ?: 10,
         snoozeMinutes = this[intPreferencesKey("snooze")] ?: 10,
         showLabels = this[booleanPreferencesKey("showAlarmLabels")] ?: true,
-        cards24Hour = this[booleanPreferencesKey("alarmCards24Hour")] ?: false,
+        hourFormat = enumOr(this[stringPreferencesKey("alarmHourFormat")],
+            when (this[booleanPreferencesKey("alarmCards24Hour")]) {
+                true -> HourFormat.H24
+                false -> HourFormat.H12
+                null -> HourFormat.SYSTEM
+            }),
         weekStart = enumOr(this[stringPreferencesKey("weekStart")], WeekStart.SYSTEM),
     ),
     world = WorldClockSettings(
@@ -291,14 +297,17 @@ internal fun Preferences.toSettings() = ClockSettings(
         overlayHeightOffset = this[intPreferencesKey("overlayHeightOffset")] ?: FACTORY_OVERLAY_HEIGHT_OFFSET,
     ),
     defaultStartupPage = enumOr(this[stringPreferencesKey("defaultStartupPage")], DefaultStartupPage.ALARMS),
+    lastPrimaryPage = DefaultStartupPage.fromName(this[stringPreferencesKey("lastPrimaryPage")])
+        .takeUnless { it == DefaultStartupPage.LAST_USED } ?: DefaultStartupPage.ALARMS,
     hasCompletedInitialSetup = this[booleanPreferencesKey("hasCompletedInitialSetup")] ?: false,
 )
 
 internal fun androidx.datastore.preferences.core.MutablePreferences.writeSettings(s: ClockSettings) {
     this[booleanPreferencesKey("showAlarmLabels")] = s.alarms.showLabels
-    this[booleanPreferencesKey("alarmCards24Hour")] = s.alarms.cards24Hour
+    this[stringPreferencesKey("alarmHourFormat")] = s.alarms.hourFormat.name
     this[intPreferencesKey("silenceAfter")] = s.alarms.silenceAfterMinutes
     this[intPreferencesKey("snooze")] = s.alarms.snoozeMinutes
+    this[stringPreferencesKey("alarmVolumeRamp")] = s.alarms.volumeRamp.name
     this[stringPreferencesKey("weekStart")] = s.alarms.weekStart.name
     this[stringPreferencesKey("worldDefaultStyle")] = s.world.defaultStyle.name
     this[booleanPreferencesKey("showSeconds")] = s.world.showSeconds
@@ -333,6 +342,7 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.writeSetting
         this[stringPreferencesKey("island_${profile.name}_expanded")] = value.expandedPosition.name
     }
     this[stringPreferencesKey("defaultStartupPage")] = s.defaultStartupPage.name
+    this[stringPreferencesKey("lastPrimaryPage")] = s.lastPrimaryPage.name
     this[booleanPreferencesKey("hasCompletedInitialSetup")] = s.hasCompletedInitialSetup
 }
 

@@ -1,15 +1,11 @@
 package app.expressiveclock.ui.screens
 
+import app.expressiveclock.ui.progressiveFalloffs
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.unit.IntSize
-import android.os.Build
 import androidx.compose.foundation.border
 import app.expressiveclock.ui.WorldClockCardTime
 import androidx.compose.foundation.background
@@ -44,6 +40,8 @@ import androidx.activity.compose.BackHandler
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,17 +87,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -120,7 +111,7 @@ import java.util.Locale
  * The expanded Alarms pane's world-clock surface. It deliberately owns only presentation and the
  * transient selection; city persistence remains in [ClockStore] through [ClockViewModel].
  */
-private val LocalWorldHourFormat = androidx.compose.runtime.staticCompositionLocalOf { app.expressiveclock.data.HourFormat.SYSTEM }
+internal val LocalWorldHourFormat = androidx.compose.runtime.staticCompositionLocalOf { app.expressiveclock.data.HourFormat.SYSTEM }
 
 @Composable
 fun WorldClockPanel(
@@ -131,6 +122,7 @@ fun WorldClockPanel(
     onSelectCity: (WorldCity) -> Unit,
     onShowLocalTime: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomClearance: Dp = 0.dp,
 ) {
     val now by rememberWallTicker()
     val localCity = prettify(ZoneId.systemDefault().id).copy(region = "Local Time")
@@ -162,9 +154,10 @@ fun WorldClockPanel(
         BoxWithConstraints(modifier.fillMaxSize().worldClockAmbient(MaterialTheme.colorScheme.primary,
             MaterialTheme.colorScheme.surface.luminance() < .5f)) {
             val detailsHeight = worldClockDetailsHeight(selected, now, maxWidth)
-            val normalDial = minOf(maxWidth - 24.dp, maxHeight * .48f, 320.dp).coerceAtLeast(120.dp)
+            val usableHeight = (maxHeight - bottomClearance).coerceAtLeast(0.dp)
+            val normalDial = minOf(maxWidth - 24.dp, usableHeight * .48f, 320.dp).coerceAtLeast(120.dp)
             val dialSize = if (density.fontScale > 1f || maxWidth < 360.dp)
-                minOf(normalDial, (maxHeight - detailsHeight - 124.dp * density.fontScale).coerceAtLeast(100.dp))
+                minOf(normalDial, (usableHeight - detailsHeight - 124.dp * density.fontScale).coerceAtLeast(100.dp))
                 else normalDial
             val range = with(density) { dialSize.toPx() }
             val connection = remember(range, state) {
@@ -203,12 +196,14 @@ fun WorldClockPanel(
                         val target = if (collapse < .5f) 1f else 0f
                         animate(collapse, target, animationSpec = tween(260, easing = FastOutSlowInEasing)) { value, _ -> collapse = value }
                     }
-                }) { WorldClockHeader(selected, now, dialSize, collapse, detailsHeight) }
+                }) { WorldClockHeader(selected, now, dialSize, collapse, detailsHeight,
+                    use24h = app.expressiveclock.ui.remember24HourFormat(hourFormat)) }
                 SavedLocationGrid(
                     cities = cities, localCity = localCity, onShowLocalTime = onShowLocalTime,
                     selectedCityId = selectedCityId, nowUtcMillis = now, onSelectCity = onSelectCity,
                     state = state,
                     modifier = Modifier.fillMaxWidth().weight(1f),
+                    bottomClearance = bottomClearance,
                 )
             }
         }
@@ -227,6 +222,7 @@ internal fun SavedLocationGrid(
     modifier: Modifier = Modifier,
     entranceVisible: Boolean? = null,
     centreShortContent: Boolean = false,
+    bottomClearance: Dp = 0.dp,
 ) {
     BoxWithConstraints(modifier.heightIn(min = 120.dp)) {
     val columns = if (maxWidth >= 132.dp * LocalDensity.current.fontScale * 2 + 10.dp) 2 else 1
@@ -299,6 +295,10 @@ internal fun SavedLocationGrid(
     var revealedCity by remember { mutableStateOf<String?>(null) }
     var completedScrollCity by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
+    val navigationInset = WindowInsets.navigationBars.getBottom(density)
+    val bottomBand = if (bottomClearance > 0.dp && displayedCities.isNotEmpty())
+        with(density) { navigationInset.toDp() } + 12.dp
+    else 32.dp
     LaunchedEffect(vm.newlyAddedCity, cities, columns) {
         val id = vm.newlyAddedCity ?: return@LaunchedEffect
         if (cities.none { it.id == id }) return@LaunchedEffect
@@ -372,7 +372,11 @@ internal fun SavedLocationGrid(
             state = state,
             modifier = Modifier.fillMaxWidth().weight(1f)
                 .wrapContentWidth(unbounded = true).requiredWidth(drawingWidth)
-                .progressiveListEdgeMask(topStrength = edgeStrength, bottomStrength = edgeStrength)
+                .progressiveFalloffs(
+                    startBand = 32.dp,
+                    endBand = bottomBand,
+                    enabled = { edgeStrength > 0f && (state.canScrollBackward || state.canScrollForward) },
+                )
                 .drawBehind {
                     val anchor = state.layoutInfo.visibleItemsInfo.firstOrNull()
                     if (anchor != null) {
@@ -400,7 +404,8 @@ internal fun SavedLocationGrid(
                     }
                 },
             contentPadding = PaddingValues(start = 8.dp + glowGutter, end = 8.dp + glowGutter,
-                top = verticalGutter, bottom = verticalGutter),
+                top = verticalGutter,
+                bottom = verticalGutter + if (displayedCities.isEmpty()) 0.dp else bottomClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -464,7 +469,7 @@ internal fun SavedLocationGrid(
                 "Add a city to begin your world clock.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(bottom = bottomClearance).padding(12.dp),
             )
         }
     }
@@ -542,11 +547,7 @@ private fun CityGridCard(
 ) {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val local = city.timeAt(nowUtcMillis)
-    val use24h = when (LocalWorldHourFormat.current) {
-        app.expressiveclock.data.HourFormat.SYSTEM -> app.expressiveclock.ui.rememberSystem24HourFormat()
-        app.expressiveclock.data.HourFormat.H24 -> true
-        app.expressiveclock.data.HourFormat.H12 -> false
-    }
+    val use24h = app.expressiveclock.ui.remember24HourFormat(LocalWorldHourFormat.current)
     val time = local.format(DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm", locale))
     val date = local.format(DateTimeFormatter.ofPattern("EEE, d MMM", locale))
     val scheme = MaterialTheme.colorScheme
@@ -642,81 +643,6 @@ private fun CityGridCard(
     }
 
 }
-
-@Composable
-internal fun Modifier.progressiveListEdgeMask(topStrength: Float, bottomStrength: Float = 1f, edgeBandsOnly: Boolean = false): Modifier {
-    val sharp = rememberGraphicsLayer()
-    val blurred = rememberGraphicsLayer()
-    val bottomBlurred = rememberGraphicsLayer()
-    return graphicsLayer {
-    compositingStrategy = CompositingStrategy.Offscreen
-}.drawWithContent {
-    if (topStrength <= 0f && bottomStrength <= 0f) {
-        drawContent()
-        return@drawWithContent
-    }
-    // Record once, then crossfade sharp and blurred samples in stationary viewport bands.
-    sharp.record { this@drawWithContent.drawContent() }
-    val edgeFraction = (32.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.25f)
-    val clearMask = Brush.verticalGradient(
-        0f to Color.Black.copy(alpha = 1f - topStrength), edgeFraction to Color.Black,
-        (1f - edgeFraction) to Color.Black, 1f to Color.Black.copy(alpha = 1f - bottomStrength),
-    )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (edgeBandsOnly) {
-            val band = (32.dp.toPx() + 10.dp.toPx()).coerceAtMost(size.height / 2f)
-            val bandSize = IntSize(size.width.toInt().coerceAtLeast(1), band.toInt().coerceAtLeast(1))
-            val effect = RenderEffect.createBlurEffect(5.dp.toPx(), 5.dp.toPx(), Shader.TileMode.CLAMP).asComposeRenderEffect()
-            blurred.record(size = bandSize) { drawLayer(sharp) }
-            bottomBlurred.record(size = bandSize) {
-                translate(top = -(this@drawWithContent.size.height - band)) { drawLayer(sharp) }
-            }
-            blurred.renderEffect = effect
-            bottomBlurred.renderEffect = effect
-            val canvas = drawContext.canvas
-            val bounds = Rect(Offset.Zero, size)
-            canvas.saveLayer(bounds, Paint())
-            drawLayer(sharp)
-            drawRect(clearMask, blendMode = BlendMode.DstIn)
-            canvas.restore()
-            canvas.saveLayer(bounds, Paint())
-            drawLayer(blurred)
-            translate(top = size.height - band) { drawLayer(bottomBlurred) }
-            drawRect(clearMask, blendMode = BlendMode.DstOut)
-            canvas.restore()
-        } else {
-        blurred.record { drawLayer(sharp) }
-        blurred.renderEffect = RenderEffect.createBlurEffect(
-            5.dp.toPx(), 5.dp.toPx(), Shader.TileMode.CLAMP,
-        ).asComposeRenderEffect()
-        val canvas = drawContext.canvas
-        val bounds = Rect(Offset.Zero, size)
-        canvas.saveLayer(bounds, Paint())
-        drawLayer(sharp)
-        drawRect(clearMask, blendMode = BlendMode.DstIn)
-        canvas.restore()
-        canvas.saveLayer(bounds, Paint())
-        drawLayer(blurred)
-        drawRect(clearMask, blendMode = BlendMode.DstOut)
-        canvas.restore()
-        }
-    } else {
-        drawLayer(sharp)
-    }
-    drawRect(
-        brush = Brush.verticalGradient(
-            colorStops = arrayOf(
-                0f to Color.Black.copy(alpha = 1f - topStrength),
-                edgeFraction to Color.Black,
-                (1f - edgeFraction) to Color.Black,
-                1f to Color.Black.copy(alpha = 1f - bottomStrength),
-            ),
-        ),
-        blendMode = BlendMode.DstIn,
-    )
-}
-}
-
 
 /** Viewport-owned illumination survives lazy-item culling at the edge of the screen. */
 private data class CityViewportGlow(

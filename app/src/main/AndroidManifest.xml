@@ -21,6 +21,7 @@
 
     <!-- Runtime-requested from API 33. Refusing it costs the notifications, not the alarm. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- The ringer: looping audio and a repeating waveform with the screen off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -62,13 +63,21 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MaterialClock" />
 
+        <activity
+            android:name=".LauncherEntryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <activity-alias
             android:name=".LauncherActivity"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_launcher"
             android:roundIcon="@mipmap/ic_launcher_launcher"
             android:label="@string/launcher_name"
-            android:targetActivity=".MainActivity">
+            android:targetActivity=".LauncherEntryActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -82,7 +91,7 @@
             android:icon="@mipmap/ic_launcher_launcher"
             android:roundIcon="@mipmap/ic_launcher_launcher"
             android:label="@string/launcher_name_short"
-            android:targetActivity=".MainActivity">
+            android:targetActivity=".LauncherEntryActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -1,5 +1,7 @@
 package app.expressiveclock.ui.screens
 
+import app.expressiveclock.ui.progressiveFalloffs
+import app.expressiveclock.ui.systemBarFalloffs
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -185,10 +187,12 @@ fun StopwatchScreen(
         listState.layoutInfo.visibleItemsInfo.any { it.key == "face" }
     } }
     BoxWithConstraints(modifier.fillMaxSize().onPlaced { lightingRoot = it }) {
-    val availableFace = (maxHeight - contentPadding.calculateTopPadding() -
-        contentPadding.calculateBottomPadding() - 228.dp).coerceAtLeast(120.dp)
-    val compactFace = maxWidth < 360.dp || density.fontScale > 1f
+    val availableHeight = maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding() - 24.dp
+    val compactFace = maxWidth < 360.dp || density.fontScale > 1f ||
+        availableHeight < STOPWATCH_FACE_SIZE + 228.dp
+    val availableFace = (availableHeight - 228.dp).coerceAtLeast(120.dp)
     val originalDiameter = minOf(maxWidth, STOPWATCH_FACE_SIZE, if (compactFace) availableFace else STOPWATCH_FACE_SIZE)
+    val faceSpacing = (availableHeight - originalDiameter - 98.dp).coerceIn(0.dp, 130.dp)
     val diameter = minOf(originalDiameter, stopwatchFaceDiameter(maxWidth))
     val fitScale = diameter / STOPWATCH_FACE_SIZE
     // Draw outside the lazy-list/blur raster bounds without extending their hit areas.
@@ -203,14 +207,14 @@ fun StopwatchScreen(
             scaleY = fitScale * faceScale.value
         }.clockLighting(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface.luminance() < .5f))
     }
-    FixedEdgeBlurContainer(
-        topInset = contentPadding.calculateTopPadding(),
-        bottomInset = contentPadding.calculateBottomPadding(),
-        modifier = modifier.fillMaxSize(),
-    ) {
+    Box(modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().systemBarFalloffs(
+                enabled = { listState.canScrollBackward || listState.canScrollForward },
+                topPopulated = { listState.canScrollBackward },
+                bottomPopulated = { listState.canScrollForward },
+            ),
             userScrollEnabled = true,
             contentPadding = PaddingValues(
                 top = contentPadding.calculateTopPadding(),
@@ -221,7 +225,7 @@ fun StopwatchScreen(
         ) {
             item(key = "face") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.fillMaxWidth().height(originalDiameter + 130.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(originalDiameter + faceSpacing), contentAlignment = Alignment.Center) {
                         Box(Modifier.requiredSize(STOPWATCH_FACE_SIZE).graphicsLayer {
                             scaleX = fitScale * faceScale.value
                             scaleY = fitScale * faceScale.value
@@ -361,7 +365,7 @@ private fun ExpandedStopwatch(
                             state = lapList,
                             modifier = Modifier.fillMaxWidth().weight(1f)
                                 .clipToBounds()
-                                .progressiveListEdgeMask(topStrength = 0f, bottomStrength = bottomFalloff),
+                                .progressiveFalloffs(startBand = 0.dp, endStrength = { bottomFalloff }),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 48.dp),
                         ) {

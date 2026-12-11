@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import app.expressiveclock.core.canDeliverDateOccurrence
-import app.expressiveclock.core.TimerState
 import app.expressiveclock.data.ClockStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +29,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     ACTION_FIRE -> fire(app, intent.getLongExtra(EXTRA_ID, -1L), intent.getLongExtra(UpcomingAlarm.AT, 0))
                     UpcomingAlarm.SHOW, UpcomingAlarm.SKIP -> UpcomingAlarm.receive(app, intent)
-                    ACTION_TIMER_EXPIRED -> timerExpired(app)
+                    ACTION_TIMER_EXPIRED -> TimerScheduler.expire(app, ClockStore(app))
                 }
             } finally {
                 pending.finish()
@@ -67,20 +66,6 @@ class AlarmReceiver : BroadcastReceiver() {
                 .setAction(AlarmService.ACTION_START)
                 .putExtra(EXTRA_ID, alarm.id)
                 .putExtra(UpcomingAlarm.AT, at),
-        )
-    }
-
-    private suspend fun timerExpired(context: Context) {
-        val store = ClockStore(context)
-        val timer = store.timerNow() ?: return
-        if (timer.state != TimerState.RUNNING ||
-            timer.remaining(android.os.SystemClock.elapsedRealtime()).toMillis() > 1000) return
-        // Mark the timer as FINISHED so the full-screen finished screen is presented in the app
-        store.putTimer(timer.copy(state = TimerState.FINISHED))
-        Notifications.hideTimer(context)
-        ContextCompat.startForegroundService(
-            context,
-            Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_START_TIMER),
         )
     }
 

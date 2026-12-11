@@ -38,7 +38,7 @@ internal object UpcomingAlarm {
     fun schedule(context: Context, alarm: Alarm, at: Long) {
         cancel(context,alarm.id)
         val whenMillis = at - 30 * 60_000L
-        if (whenMillis <= System.currentTimeMillis()) show(context,alarm,at)
+        if (whenMillis <= System.currentTimeMillis()) context.sendBroadcast(intent(context, alarm.id, at, SHOW))
         else {
             val manager = context.getSystemService(AlarmManager::class.java)
             val pi = pending(context,alarm.id,at,SHOW)
@@ -51,12 +51,21 @@ internal object UpcomingAlarm {
         val before = Instant.ofEpochMilli(at - 1).atZone(ZoneId.systemDefault())
         return alarm.nextFire(before)?.toInstant()?.toEpochMilli() == at
     }
-    private fun show(context: Context, alarm: Alarm, at: Long) {
+    private suspend fun show(context: Context, alarm: Alarm, at: Long) {
         if (!matches(alarm,at) || at <= System.currentTimeMillis()) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Upcoming alarms",NotificationManager.IMPORTANCE_LOW).apply { setSound(null,null) })
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        val time = DateFormat.getTimeFormat(context).format(java.util.Date(at))
+        val format = ClockStore(context).settingsNow().alarms.hourFormat
+        val use24h = when (format) {
+            app.expressiveclock.data.HourFormat.SYSTEM -> DateFormat.is24HourFormat(context)
+            app.expressiveclock.data.HourFormat.H12 -> false
+            app.expressiveclock.data.HourFormat.H24 -> true
+        }
+        val localTime = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalTime()
+        val locale = context.resources.configuration.locales[0]
+        val (digits, meridiem) = app.expressiveclock.core.alarmTimeText(localTime, use24h, locale)
+        val time = if (meridiem.isEmpty()) digits else "$digits $meridiem"
         val n = NotificationCompat.Builder(context,CHANNEL).setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle("Upcoming alarm · $time").setContentText(alarm.label.ifBlank { "Alarm" })
             .setContentIntent(Notifications.openApp(context, Notifications.TAB_ALARMS))

@@ -10,11 +10,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
 import app.expressiveclock.R
 import app.expressiveclock.data.ClockStore
 import app.expressiveclock.data.SILENT
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,6 @@ class AlarmService : Service() {
     private var vibrator: Vibrator? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val starts = Mutex()
-    private var active = false
     private var silenceJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -81,12 +81,14 @@ class AlarmService : Service() {
                 val alarm = store.alarmsNow().firstOrNull { it.id == id }
                 if (alarm == null || (at > 0 && alarm.skippedOccurrenceMillis != at)) {
                     // A stale start must neither resurrect a deleted alarm nor stop another ringer.
-                    if (!active) stopSelf(startId)
+                    if (current?.owner !== this@AlarmService) stopSelf(startId)
                     return@launch
                 }
                 val settings = store.settingsNow()
-                ring(ringingNotification(this@AlarmService, id, alarm.label.ifBlank { "Alarm" }),
-                    alarm.soundUri, alarm.vibrate, ALARM_PATTERN, settings.alarms.silenceAfterMinutes)
+                val token = java.util.UUID.randomUUID().toString()
+                ring(token, ringingNotification(this@AlarmService, id, token, alarm.label.ifBlank { "Alarm" }),
+                    alarm.soundUri, alarm.vibrate, ALARM_PATTERN, settings.alarms.silenceAfterMinutes,
+                    settings.alarms.volumeRamp.seconds)
             }
         }
     }
@@ -95,25 +97,27 @@ class AlarmService : Service() {
         scope.launch {
             starts.withLock {
                 val store = ClockStore(this@AlarmService)
-                if (store.timerNow()?.state != app.expressiveclock.core.TimerState.FINISHED) {
-                    if (!active) stopSelf(startId)
+                val timer = store.timerNow()
+                if (timer == null || timer.state != app.expressiveclock.core.TimerState.FINISHED) {
+                    if (current?.owner !== this@AlarmService) stopSelf(startId)
                     return@launch
                 }
                 val settings = store.settingsNow()
-                ring(timerNotification(this@AlarmService), settings.timers.soundUri,
+                ring(null, timerNotification(this@AlarmService, timer.id), settings.timers.soundUri,
                     settings.timers.vibrate, TIMER_PATTERN, settings.alarms.silenceAfterMinutes)
             }
         }
     }
 
-    private fun ring(notification: android.app.Notification, uri: String?, shouldVibrate: Boolean,
-                     pattern: LongArray, silenceMinutes: Int) {
+    private fun ring(token: String?, notification: android.app.Notification, uri: String?, shouldVibrate: Boolean,
+                     pattern: LongArray, silenceMinutes: Int, rampSeconds: Int = 0) {
         silenceJob?.cancel()
         sound.stop()
         vibrator?.cancel()
         foreground(notification)
-        active = true
-        if (uri != SILENT) sound.play(uri)
+        current = ActiveRinger(this, token)
+        activeAlarmToken.value = token
+        if (uri != SILENT) sound.play(uri, rampSeconds)
         if (shouldVibrate) vibrate(pattern)
         // This timeout belongs to the active ringer, not a pending replacement's load job.
         silenceJob = scope.launch {
@@ -144,13 +148,22 @@ class AlarmService : Service() {
         vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0), attrs)
     }
 
+    private fun silence() {
+        silenceJob?.cancel()
+        sound.stop()
+        vibrator?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
     override fun onDestroy() {
-        active = false
+        if (current?.owner === this) {
+            current = null
+            activeAlarmToken.value = null
+        }
         silenceJob?.cancel()
         sound.stop()
         vibrator?.cancel()
         scope.cancel()
-        NotificationManagerCompat.from(this).cancel(Notifications.ID_RINGING)
         super.onDestroy()
     }
 
@@ -162,11 +175,37 @@ class AlarmService : Service() {
         private val ALARM_PATTERN = longArrayOf(0, 500, 500)
         private val TIMER_PATTERN = longArrayOf(0, 300, 200, 300, 900)
 
+        private data class ActiveRinger(val owner: AlarmService, val token: String?)
+        private var current: ActiveRinger? = null
+        private val activeAlarmToken = MutableStateFlow<String?>(null)
+        internal val ringingAlarm = activeAlarmToken.asStateFlow()
+        internal const val EXTRA_RING_TOKEN = "ringToken"
+
+        // Receivers and the service call this on the main thread. Claim the occurrence before
+        // suspending for DataStore, so stale and repeated notification actions are harmless.
+        internal fun finishAlarm(token: String?): Boolean {
+            val ringing = current ?: return false
+            if (token == null || token != ringing.token) return false
+            finish(ringing)
+            return true
+        }
+
+        internal fun finishTimer() {
+            current?.takeIf { it.token == null }?.let(::finish)
+        }
+
+        private fun finish(ringing: ActiveRinger) {
+            current = null
+            activeAlarmToken.value = null
+            ringing.owner.silence()
+            ringing.owner.stopSelf()
+        }
+
         fun stop(context: Context) {
             context.stopService(Intent(context, AlarmService::class.java))
         }
 
-        private fun ringingNotification(context: Context, id: Long, label: String) =
+        private fun ringingNotification(context: Context, id: Long, token: String, label: String) =
             NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM)
                 .setSmallIcon(R.drawable.ic_stat_alarm)
                 .setContentTitle(label)
@@ -178,28 +217,28 @@ class AlarmService : Service() {
                 .setAutoCancel(false)
                 // Android 14+ may allow ongoing notifications to be swiped away.
                 // Treat that explicit dismissal like the visible Dismiss action.
-                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 12, id))
+                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 12, id, token))
                 // The full-screen intent is what wakes the device and puts the dismiss screen in
                 // front of a locked phone. It degrades to a heads-up banner where the permission
                 // is not held. That is still usable, since both actions are on the notification.
-                .setFullScreenIntent(AlarmRingActivity.intent(context, id, label), true)
-                .setContentIntent(AlarmRingActivity.intent(context, id, label))
-                .addAction(0, "Snooze", Notifications.broadcast(context, ClockActionReceiver.ACTION_SNOOZE, 10, id))
-                .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 11, id))
+                .setFullScreenIntent(AlarmRingActivity.intent(context, id, label, token), true)
+                .setContentIntent(AlarmRingActivity.intent(context, id, label, token))
+                .addAction(0, "Snooze", Notifications.broadcast(context, ClockActionReceiver.ACTION_SNOOZE, 10, id, token))
+                .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 11, id, token))
                 .build()
 
-        private fun timerNotification(context: Context) =
+        private fun timerNotification(context: Context, id: Long) =
             NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM)
                 .setSmallIcon(R.drawable.ic_stat_timer)
                 .setContentTitle("Timer")
                 .setContentText("Time's up")
-                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 25))
+                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 25, id))
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setContentIntent(Notifications.openApp(context, Notifications.TAB_TIMERS))
-                .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 24))
+                .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 24, id))
                 .build()
     }
 }

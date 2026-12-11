@@ -1,12 +1,15 @@
 package app.expressiveclock.ui.screens
 
+import app.expressiveclock.ui.progressiveFalloffs
+import app.expressiveclock.ui.systemBarFalloffs
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.Image
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.material.icons.outlined.BugReport
@@ -34,7 +37,6 @@ import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
@@ -46,26 +48,23 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.selection.selectableGroup
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Paint
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -76,17 +75,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,11 +90,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import app.expressiveclock.data.AlarmVolumeRamp
+import kotlin.math.pow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -151,6 +145,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Badge
 import app.expressiveclock.data.DefaultStartupPage
 import app.expressiveclock.data.SILENT
 import app.expressiveclock.data.formatPresetLabel
@@ -172,13 +169,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -187,19 +181,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.expressiveclock.allowClockCalibrationRotation
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.Hyphens
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.expressiveclock.data.ClockSettings
@@ -214,9 +205,11 @@ import app.expressiveclock.data.FACTORY_OVERLAY_WIDTH_OFFSET
 import app.expressiveclock.data.WeekStart
 import app.expressiveclock.overlay.OverlayAccessibilityService
 import app.expressiveclock.overlay.OverlayManager
+import app.expressiveclock.ui.PredictiveBackCard
+import app.expressiveclock.ui.PredictiveBackCardHandler
 import app.expressiveclock.ui.elasticClickable
-import app.expressiveclock.ui.responsive.LocalAppWindowSizeInfo
-import app.expressiveclock.ui.responsive.TwoPaneLayout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 
 @Composable
 fun SettingsScreen(
@@ -229,21 +222,19 @@ fun SettingsScreen(
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
     var showCalibrationDialog by remember { mutableStateOf(false) }
     var showAccessibilityPromptDialog by remember { mutableStateOf(false) }
-    var showOverlaySettings by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var isAccConnected by remember(context) { mutableStateOf(checkAccessibilityGranted(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         isAccConnected = checkAccessibilityGranted(context)
     }
-    PredictiveBackHandler(enabled = showOverlaySettings) { events ->
-        events.collect { }
-        showOverlaySettings = false
+    val pageState = remember { SeekableTransitionState(page) }
+    val pageTransition = rememberTransition(pageState, label = "settingsPage")
+    val backCard = remember { PredictiveBackCard() }
+    LaunchedEffect(page) { pageState.animateTo(page) }
+    PredictiveBackCardHandler(backCard, enabled = page != null) { animated ->
+        if (animated) pageState.snapTo(null)
+        page = null
     }
-    val scrollState = rememberScrollState()
-    val fadeDistance = with(LocalDensity.current) { 32.dp.toPx() }
-    val headerFalloff by animateFloatAsState(
-        targetValue = (scrollState.value / fadeDistance).coerceIn(0f, 1f),
-        label = "settingsHeaderFalloff",
-    )
 
     val appUpdateManager = remember(context) { AppUpdateManagerFactory.create(context) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
@@ -310,69 +301,8 @@ fun SettingsScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        // Keep the app's edge-to-edge behaviour, while giving the title enough breathing room
-        // below the status bar on every device.
-        Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .elasticClickable(onClick = { if (showOverlaySettings) showOverlaySettings = false else onBack() }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-            Spacer(Modifier.width(18.dp))
-            Text(
-                if (showOverlaySettings) stringResource(R.string.overlay_settings) else "Settings",
-                style = MaterialTheme.typography.headlineLargeEmphasized,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        SettingsPageBody(
-            showOverlaySettings = showOverlaySettings,
-            modifier = Modifier.weight(1f),
-            foldedScroll = scrollState,
-            foldedFalloff = headerFalloff,
-            overlayContent = {
-                SettingsCard(title = stringResource(R.string.dynamic_island_section)) {
-                    SettingsNavigateRow(
-                        icon = Icons.Outlined.Tune,
-                        title = stringResource(R.string.position_calibration),
-                        subtitle = stringResource(R.string.position_calibration_description),
-                        onClick = { showCalibrationDialog = true },
-                    )
-                    if (!isAccConnected) {
-                        SettingsDivider()
-                        SettingsNavigateRow(
-                            icon = Icons.Outlined.SettingsBrightness,
-                            title = stringResource(R.string.enable_status_bar_overlay),
-                            subtitle = stringResource(R.string.enable_status_bar_overlay_description),
-                            onClick = { showAccessibilityPromptDialog = true },
-                        )
-                    }
-                }
-            },
-        ) { category ->
-            if (category == null || category == SettingsCategory.APPEARANCE) SettingsCard(title = "Appearance") {
+    val renderSettings: @Composable (SettingsPage?) -> Unit = { destination ->
+            if (destination == null) SettingsCard(title = "Appearance") {
                 SettingsNavigateRow(
                     icon = Icons.Outlined.SettingsBrightness,
                     title = "Theme",
@@ -410,11 +340,27 @@ fun SettingsScreen(
                 )
             }
 
-            if (category == null || category == SettingsCategory.ALARMS) SettingsCard(title = "Alarms") {
+            if (destination == null) {
+                SettingsCategoryCard("Clock Preferences", SettingsPage.clockPreferences) {
+                    if (page == null) page = it
+                }
+                SettingsCategoryCard("Application", SettingsPage.application) {
+                    if (page == null) page = it
+                }
+                Text(
+                    "Expressive Clock · Version ${app.expressiveclock.BuildConfig.VERSION_NAME}",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+
+            if (destination == SettingsPage.ALARMS) SettingsCard() {
                 SettingsNavigateRow(
                     icon = Icons.Outlined.Schedule,
-                    title = "Alarm card time format",
-                    subtitle = if (settings.alarms.cards24Hour) "24-hour" else "12-hour",
+                    title = "Alarm time format",
+                    subtitle = settings.alarms.hourFormat.label,
                     onClick = { picker = SettingsPicker.ALARM_CARD_FORMAT },
                 )
                 SettingsDivider()
@@ -426,6 +372,13 @@ fun SettingsScreen(
                     onCheckedChange = { visible ->
                         onChange { it.copy(alarms = it.alarms.copy(showLabels = visible)) }
                     },
+                )
+                SettingsDivider()
+                SettingsNavigateRow(
+                    icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                    title = "Gradual volume increase",
+                    subtitle = settings.alarms.volumeRamp.summary,
+                    onClick = { picker = SettingsPicker.ALARM_VOLUME },
                 )
                 SettingsDivider()
                 SettingsNavigateRow(
@@ -452,7 +405,7 @@ fun SettingsScreen(
 
             }
 
-            if (category == null || category == SettingsCategory.TIMERS) SettingsCard(title = "Timers") {
+            if (destination == SettingsPage.TIMERS) SettingsCard() {
                 val timerSoundSubtitle = remember(settings.timers.soundUri) {
                     when (val u = settings.timers.soundUri) {
                         null -> "Default alarm sound"
@@ -512,8 +465,8 @@ fun SettingsScreen(
                 )
             }
 
-            if (category == null || category == SettingsCategory.TIMERS) {
-                SettingsCard(title = stringResource(R.string.dynamic_island_section), subsection = true) {
+            if (destination == SettingsPage.DYNAMIC_ISLAND) {
+                SettingsCard() {
                     SettingsSwitchRow(
                         icon = DynamicIslandIcon,
                         title = stringResource(R.string.dynamic_island_overlay),
@@ -534,10 +487,19 @@ fun SettingsScreen(
                             SettingsDivider()
                             SettingsNavigateRow(
                                 icon = Icons.Outlined.Tune,
-                                title = stringResource(R.string.overlay_settings),
-                                subtitle = stringResource(R.string.overlay_settings_description),
-                                onClick = { showOverlaySettings = true },
+                                title = stringResource(R.string.position_calibration),
+                                subtitle = stringResource(R.string.position_calibration_description),
+                                onClick = { showCalibrationDialog = true },
                             )
+                            if (!isAccConnected) {
+                                SettingsDivider()
+                                SettingsNavigateRow(
+                                    icon = Icons.Outlined.SettingsBrightness,
+                                    title = stringResource(R.string.enable_status_bar_overlay),
+                                    subtitle = stringResource(R.string.enable_status_bar_overlay_description),
+                                    onClick = { showAccessibilityPromptDialog = true },
+                                )
+                            }
                         }
                     }
                     SettingsDivider()
@@ -552,12 +514,12 @@ fun SettingsScreen(
                 }
             }
 
-            if (category == null || category == SettingsCategory.MISCELLANEOUS) SettingsCard(title = "MISCELLANEOUS") {
+            if (destination == SettingsPage.GENERAL) SettingsCard() {
                 var showAppName by remember { mutableStateOf(false) }
                 var shortName by remember { mutableStateOf(app.expressiveclock.LauncherName.isShort(context)) }
                 SettingsNavigateRow(
-                    icon = Icons.Outlined.Home,
-                    title = "App Name",
+                    icon = Icons.Outlined.Badge,
+                    title = "App name",
                     subtitle = if (shortName) "Clock" else "Expressive Clock",
                     onClick = {
                         shortName = app.expressiveclock.LauncherName.isShort(context)
@@ -585,6 +547,15 @@ fun SettingsScreen(
                 )
                 SettingsDivider()
                 SettingsNavigateRow(
+                    icon = Icons.Outlined.AdminPanelSettings,
+                    title = "Show setup again",
+                    subtitle = "Reopen the first-launch permissions setup",
+                    onClick = onReopenOnboarding,
+                )
+            }
+
+            if (destination == SettingsPage.WORLD_CLOCK) SettingsCard() {
+                SettingsNavigateRow(
                     icon = Icons.Outlined.Public,
                     title = "Default World Clock style",
                     subtitle = settings.world.defaultStyle.label,
@@ -592,14 +563,14 @@ fun SettingsScreen(
                 )
                 SettingsDivider()
                 SettingsNavigateRow(
-                    icon = Icons.Outlined.HourglassEmpty,
-                    title = "Show setup again",
-                    subtitle = "Reopen the first-launch permissions setup",
-                    onClick = onReopenOnboarding,
+                    icon = Icons.Outlined.Schedule,
+                    title = "Time format",
+                    subtitle = settings.world.hourFormat.label,
+                    onClick = { picker = SettingsPicker.WORLD_FORMAT },
                 )
             }
 
-            if (category == null || category == SettingsCategory.ABOUT) SettingsCard(title = "About") {
+            if (destination == SettingsPage.ABOUT_SUPPORT) SettingsCard(title = "About") {
                 SettingsNavigateRow(
                     icon = Icons.Outlined.SystemUpdate,
                     title = "Check for updates",
@@ -641,16 +612,6 @@ fun SettingsScreen(
                 )
                 SettingsDivider()
                 SettingsNavigateRow(
-                    icon = Icons.Outlined.PrivacyTip,
-                    title = "Privacy policy",
-                    subtitle = "Read how Expressive Clock handles your data",
-                    onClick = {
-                        context.openSettingsLink("https://samuelbeckman.github.io/expressive-clock/privacy-policy.html",
-                            R.string.privacy_policy_unavailable)
-                    },
-                )
-                SettingsDivider()
-                SettingsNavigateRow(
                     icon = Icons.Outlined.Info,
                     title = "App version",
                     subtitle = "Clock ${app.expressiveclock.BuildConfig.VERSION_NAME}",
@@ -658,9 +619,8 @@ fun SettingsScreen(
                 )
             }
 
-            if (category == null || category == SettingsCategory.ABOUT) SettingsCard(
+            if (destination == SettingsPage.ABOUT_SUPPORT) SettingsCard(
                 title = stringResource(R.string.contact_and_support),
-                subsection = true,
             ) {
                 SettingsNavigateRow(
                     icon = Icons.Outlined.Email,
@@ -686,6 +646,27 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(4.dp))
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clipToBounds()) {
+        SettingsPageLayout(
+            title = "Settings",
+            onBack = { if (page == null && !backCard.active) onBack() },
+            modifier = backCard.background(Modifier.fillMaxSize()).then(
+                if (page != null) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier,
+            ),
+        ) { renderSettings(null) }
+        pageTransition.AnimatedContent(
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { settingsPageTransition() },
+        ) { destination ->
+            if (destination != null) {
+                SettingsPageLayout(
+                    title = destination.title,
+                    onBack = { if (!backCard.active) page = null },
+                    modifier = backCard.foreground(Modifier.fillMaxSize()),
+                ) { renderSettings(destination) }
+            }
         }
     }
 
@@ -700,13 +681,21 @@ fun SettingsScreen(
                 },
             )
             SettingsPicker.ALARM_CARD_FORMAT -> ChoicePickerDialog(
-                title = "Alarm card time format",
-                value = settings.alarms.cards24Hour,
-                options = listOf(false, true),
-                label = { if (it) "24-hour" else "12-hour" },
+                title = "Alarm time format",
+                value = settings.alarms.hourFormat,
+                options = app.expressiveclock.data.HourFormat.entries,
+                label = { it.label },
                 onDismiss = { picker = null },
                 onSelect = { value ->
-                    onChange { it.copy(alarms = it.alarms.copy(cards24Hour = value)) }
+                    onChange { it.copy(alarms = it.alarms.copy(hourFormat = value)) }
+                    picker = null
+                },
+            )
+            SettingsPicker.ALARM_VOLUME -> AlarmVolumeDialog(
+                value = settings.alarms.volumeRamp,
+                onDismiss = { picker = null },
+                onDone = { value ->
+                    onChange { it.copy(alarms = it.alarms.copy(volumeRamp = value)) }
                     picker = null
                 },
             )
@@ -765,6 +754,17 @@ fun SettingsScreen(
                     picker = null
                 },
             )
+            SettingsPicker.WORLD_FORMAT -> ChoicePickerDialog(
+                title = "Time format",
+                value = settings.world.hourFormat,
+                options = app.expressiveclock.data.HourFormat.entries,
+                label = { it.label },
+                onDismiss = { picker = null },
+                onSelect = { value ->
+                    onChange { it.copy(world = it.world.copy(hourFormat = value)) }
+                    picker = null
+                },
+            )
             SettingsPicker.WORLD_STYLE -> ChoicePickerDialog(
                 title = "Default World Clock style",
                 value = settings.world.defaultStyle,
@@ -784,7 +784,15 @@ fun SettingsScreen(
                     picker = null
                 },
             )
-            SettingsPicker.PRIVACY -> PrivacyDialog(onDismiss = { picker = null })
+            SettingsPicker.PRIVACY -> PrivacyDialog(
+                onDismiss = { picker = null },
+                onOpenPolicy = {
+                    context.openSettingsLink(
+                        "https://samuelbeckman.github.io/expressive-clock/privacy-policy.html",
+                        R.string.privacy_policy_unavailable,
+                    )
+                },
+            )
         }
     }
 
@@ -843,199 +851,97 @@ fun SettingsScreen(
     }
 }
 
-private enum class SettingsCategory(val title: String, val subtitle: String, val icon: ImageVector) {
-    APPEARANCE("Appearance", "Theme, colours and display", Icons.Outlined.Palette),
-    ALARMS("Alarms", "Silence, snooze and calendar", Icons.Outlined.NotificationsNone),
-    TIMERS("Timers", "Sounds, presets and vibration", Icons.Outlined.HourglassEmpty),
-    MISCELLANEOUS("Miscellaneous", "Startup page and setup", Icons.Outlined.Home),
-    ABOUT("About", "Updates, privacy and support", Icons.Outlined.Info),
+private enum class SettingsPage(val title: String, val subtitle: String, private val defaultIcon: ImageVector? = null) {
+    ALARMS("Alarms", "Time format, labels, volume & snooze", Icons.Outlined.Alarm),
+    WORLD_CLOCK("World Clock", "Clock style & display preferences", Icons.Outlined.Public),
+    TIMERS("Timers", "Sounds, presets, increments & vibration", Icons.Outlined.HourglassEmpty),
+    GENERAL("General", "App name, startup page & permissions", Icons.Outlined.Tune),
+    DYNAMIC_ISLAND("Dynamic Island", "Overlay preferences & Expressive Island"),
+    ABOUT_SUPPORT("About & Support", "Updates, privacy, feedback & version", Icons.Outlined.Info);
+
+    val icon: ImageVector get() = defaultIcon ?: DynamicIslandIcon
+
+    companion object {
+        val clockPreferences = listOf(ALARMS, WORLD_CLOCK, TIMERS)
+        val application = listOf(GENERAL, DYNAMIC_ISLAND, ABOUT_SUPPORT)
+    }
 }
 
-// Only the expanded presentation changes; the same controls and callbacks serve both layouts.
-private val LocalSettingsCategory = staticCompositionLocalOf<SettingsCategory?> { null }
-
 @Composable
-private fun SettingsPageBody(
-    showOverlaySettings: Boolean,
-    foldedScroll: ScrollState,
-    foldedFalloff: Float,
-    modifier: Modifier,
-    overlayContent: @Composable () -> Unit,
-    content: @Composable (SettingsCategory?) -> Unit,
+private fun SettingsCategoryCard(
+    title: String,
+    pages: List<SettingsPage>,
+    onSelect: (SettingsPage) -> Unit,
 ) {
-    val savedState = rememberSaveableStateHolder()
-    AnimatedContent(
-        targetState = showOverlaySettings,
-        modifier = modifier.fillMaxWidth(),
-        transitionSpec = {
-            val direction = if (targetState) 1 else -1
-            (fadeIn(tween(220)) + slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) {
-                direction * it / 8
-            }) togetherWith (fadeOut(tween(150)) + slideOutHorizontally(tween(220)) {
-                -direction * it / 8
-            })
-        },
-        label = "settingsSubpage",
-    ) { overlay ->
-        if (overlay) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth()) { overlayContent() }
-                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            }
-        } else {
-            savedState.SaveableStateProvider("mainSettings") {
-                SettingsContentLayout(
-                    modifier = Modifier.fillMaxSize(),
-                    foldedScroll = foldedScroll,
-                    foldedFalloff = foldedFalloff,
-                    content = content,
-                )
-            }
+    SettingsCard(title) {
+        pages.forEachIndexed { index, page ->
+            if (index > 0) SettingsDivider()
+            SettingsNavigateRow(
+                icon = page.icon,
+                title = page.title,
+                subtitle = page.subtitle,
+                onClick = { onSelect(page) },
+            )
         }
     }
 }
 
-@Composable
-private fun SettingsContentLayout(
-    foldedScroll: ScrollState,
-    foldedFalloff: Float,
-    modifier: Modifier = Modifier,
-    content: @Composable (SettingsCategory?) -> Unit,
-) {
-    if (!LocalAppWindowSizeInfo.current.isExpanded) {
-        Column(
-            modifier.fillMaxWidth()
-                .progressiveListEdgeMask(topStrength = foldedFalloff, bottomStrength = 0f)
-                .verticalScroll(foldedScroll)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) { content(null) }
-        return
-    }
-
-    var selected by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE) }
-    val categoryScrolls = SettingsCategory.entries.associateWith { category ->
-        androidx.compose.runtime.key(category) { rememberScrollState() }
-    }
-    val panelShape = RoundedCornerShape(28.dp)
-    val panelBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f)
-    val panelBottomInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-    val titleStyle = MaterialTheme.typography.titleMediumEmphasized
-    val textMeasurer = rememberTextMeasurer()
-    val titleWidth = with(LocalDensity.current) {
-        SettingsCategory.entries.maxOf {
-            textMeasurer.measure(it.title, style = titleStyle, softWrap = false, maxLines = 1).size.width
-        }.toDp()
-    }
-    BoxWithConstraints(modifier) {
-    // Reserve a complete title plus compact icon, chevron, padding and gaps on narrow windows.
-    val availableWidth = (maxWidth - 48.dp).coerceAtLeast(1.dp)
-    val navigationFraction = maxOf(.35f, (titleWidth + 110.dp) / availableWidth).coerceAtMost(.65f)
-    TwoPaneLayout(
-        modifier = Modifier.padding(bottom = 16.dp),
-        leftWeight = navigationFraction,
-        rightWeight = 1f - navigationFraction,
-        paneSpacing = 16.dp,
-        contentPaddingDp = 16.dp,
-        leftPane = {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-            val compactMenu = maxWidth < titleWidth + 140.dp
-            Column(
-                Modifier.fillMaxSize()
-                    .windowInsetsPadding(panelBottomInset)
-                    .clip(panelShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .border(1.dp, panelBorder, panelShape)
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SettingsCategory.entries.forEach { category ->
-                    val active = category == selected
-                    val background by animateColorAsState(
-                        if (active) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface,
-                        animationSpec = tween(240), label = "settingsCategoryHighlight",
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                            .background(background)
-                            .border(1.dp, panelBorder, RoundedCornerShape(22.dp))
-                            .selectable(active, role = Role.Tab, onClick = { selected = category })
-                            .padding(horizontal = 12.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compactMenu) 8.dp else 12.dp),
-                    ) {
-                        if (compactMenu) {
-                            Icon(category.icon, contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-                        } else {
-                            SettingIcon(category.icon)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(category.title, style = titleStyle, maxLines = 1, softWrap = false,
-                                color = MaterialTheme.colorScheme.onSurface)
-                            Text(category.subtitle, style = MaterialTheme.typography.bodySmall.copy(
-                                lineBreak = LineBreak.Paragraph, hyphens = Hyphens.None),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null,
-                            tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp))
-                    }
-                }
-                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            }
-            }
-        },
-        rightPane = {
-            // Keep the panel outline outside AnimatedContent's transition and clipping layers.
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .windowInsetsPadding(panelBottomInset)
-                    .clip(panelShape)
-                    .border(1.dp, panelBorder, panelShape),
-            ) {
-            AnimatedContent(
-                targetState = selected,
-                modifier = Modifier.fillMaxSize(),
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 24 }) togetherWith
-                        (fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it / 32 })
-                },
-                label = "settingsCategoryContent",
-            ) { category ->
-                val scroll = categoryScrolls.getValue(category)
-                val falloffDistance = with(LocalDensity.current) { 32.dp.toPx() }
-                val falloff by animateFloatAsState(
-                    (scroll.value / falloffDistance).coerceIn(0f, 1f),
-                    label = "settingsCategoryFalloff",
-                )
-                CompositionLocalProvider(LocalSettingsCategory provides category) {
-                    Column(
-                        Modifier.fillMaxSize()
-                            .progressiveListEdgeMask(topStrength = falloff, bottomStrength = 0f)
-                            .verticalScroll(scroll).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) { content(category) }
-                }
-            }
-            }
-        },
-    )
-    }
+private fun AnimatedContentTransitionScope<SettingsPage?>.settingsPageTransition(): ContentTransform {
+    val direction = if (targetState == null) AnimatedContentTransitionScope.SlideDirection.End
+        else AnimatedContentTransitionScope.SlideDirection.Start
+    return slideIntoContainer(direction, tween(280, easing = FastOutSlowInEasing)) togetherWith
+        slideOutOfContainer(direction, tween(280, easing = FastOutSlowInEasing))
 }
 
 @Composable
-private fun Modifier.expandedSettingsTile(): Modifier = if (LocalSettingsCategory.current != null) {
-    clip(RoundedCornerShape(22.dp))
-        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .25f), RoundedCornerShape(22.dp))
-} else this
+private fun SettingsPageLayout(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val background = MaterialTheme.colorScheme.background
+    Column(
+        modifier.background(background)
+            .systemBarFalloffs(
+                background,
+                enabled = { scroll.maxValue in 1 until Int.MAX_VALUE },
+                topPopulated = { scroll.canScrollBackward },
+                bottomPopulated = { scroll.canScrollForward },
+            )
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .verticalScroll(scroll),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.windowInsetsTopHeight(WindowInsets.safeDrawing))
+        Row(
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+                .widthIn(max = 712.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(52.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .elasticClickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.width(18.dp))
+            Text(
+                title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineLargeEmphasized,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        Column(
+            Modifier.widthIn(max = 712.dp).fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) { content() }
+    }
+}
 
 @Composable
 private fun CalibrationControlRow(
@@ -1136,9 +1042,8 @@ private fun OverlayCalibrationDialog(
     val pageProgress = remember { Animatable(0f) }
     val editorProgress = remember { Animatable(0f) }
     var navigatingBack by remember { mutableStateOf(false) }
-    var gestureActive by remember { mutableStateOf(false) }
-    var backDirection by remember { mutableFloatStateOf(1f) }
-    suspend fun finishBack(force: Boolean = false) {
+    val backCard = remember { PredictiveBackCard() }
+    suspend fun finishBack(force: Boolean = false, animated: Boolean = false) {
         if (!force && selected != null && editingCalibration != baseline) {
             editorProgress.animateTo(1f, spring(stiffness = 380f, dampingRatio = .86f))
             showUnsaved = true
@@ -1146,20 +1051,19 @@ private fun OverlayCalibrationDialog(
         }
         navigatingBack = true
         if (selected != null) {
-            editorProgress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+            if (!animated) editorProgress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
             selected = null
         } else {
-            pageProgress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+            if (!animated) pageProgress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
             onDismiss()
         }
         navigatingBack = false
     }
     fun goBack() {
-        if (!navigatingBack && !gestureActive) { backDirection = 1f; scope.launch { finishBack() } }
+        if (!navigatingBack && !backCard.active) scope.launch { finishBack() }
     }
     fun openProfile(profile: IslandProfile) {
-        if (selected == null && !navigatingBack && !gestureActive) {
-            backDirection = 1f
+        if (selected == null && !navigatingBack && !backCard.active) {
             if (profile == display.calibrationProfile) selected = profile else pendingProfile = profile
         }
     }
@@ -1186,21 +1090,11 @@ private fun OverlayCalibrationDialog(
             dismissOnBackPress = false, dismissOnClickOutside = false),
     ) {
         LaunchedEffect(Unit) { pageProgress.animateTo(1f, tween(360, easing = FastOutSlowInEasing)) }
-        PredictiveBackHandler(enabled = !navigatingBack && !showUnsaved && pendingProfile == null) { events ->
-            val progress = if (selected != null) editorProgress else pageProgress
-            gestureActive = true
-            try {
-                events.collect { event ->
-                    backDirection = if (event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT) -1f else 1f
-                    progress.snapTo(1f - event.progress.coerceIn(0f, 1f))
-                }
-                finishBack()
-            } catch (_: CancellationException) {
-                withContext(NonCancellable) {
-                    progress.animateTo(1f, spring(stiffness = 380f, dampingRatio = .86f))
-                }
-            } finally { gestureActive = false }
-        }
+        PredictiveBackCardHandler(
+            card = backCard,
+            enabled = !navigatingBack && !showUnsaved && pendingProfile == null,
+            canAnimateExit = { selected == null || editingCalibration == baseline },
+        ) { animated -> finishBack(animated = animated) }
         pendingProfile?.let { requested ->
             CalibrationProfileGuidance(
                 profile = requested, currentProfile = display.calibrationProfile, foldable = display.foldable,
@@ -1268,10 +1162,11 @@ private fun OverlayCalibrationDialog(
                 val topEdge by animateFloatAsState(
                     (calibrationScroll.value / edgeDistance).coerceIn(0f, 1f), label = "calibrationTopFalloff")
                 val bottomEdge by animateFloatAsState(
-                    ((calibrationScroll.maxValue - calibrationScroll.value) / edgeDistance).coerceIn(0f, 1f),
+                    if (calibrationScroll.maxValue == Int.MAX_VALUE) 0f
+                    else ((calibrationScroll.maxValue - calibrationScroll.value) / edgeDistance).coerceIn(0f, 1f),
                     label = "calibrationBottomFalloff")
                 Column(Modifier.weight(1f)
-                    .progressiveListEdgeMask(topStrength = topEdge, bottomStrength = bottomEdge, edgeBandsOnly = true)
+                    .progressiveFalloffs(startStrength = { topEdge }, endStrength = { bottomEdge })
                     .verticalScroll(calibrationScroll).padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     if (profile == null) {
@@ -1414,20 +1309,22 @@ private fun OverlayCalibrationDialog(
             }
         }
         }
-        Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer {
-            val p = pageProgress.value.coerceIn(0f, 1f)
-            translationX = size.width * (1f - p) * backDirection
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+        val overviewLayer = Modifier.fillMaxSize()
+        Box((if (selected == null) backCard.foreground(overviewLayer) else overviewLayer).graphicsLayer {
+            val p = if (backCard.active) 1f else pageProgress.value.coerceIn(0f, 1f)
+            translationX = size.width * (1f - p)
             scaleX = .97f + .03f * p; scaleY = scaleX
             shape = RoundedCornerShape((24f * (1f - p)).dp)
             clip = p < .999f
             shadowElevation = (12f * (1f - p)).dp.toPx()
         }) {
-            renderPage(null)
+            Box(if (selected != null) backCard.background(Modifier.fillMaxSize())
+                .clearAndSetSemantics { hideFromAccessibility() } else Modifier.fillMaxSize()) { renderPage(null) }
             selected?.let { profile ->
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    val p = editorProgress.value.coerceIn(0f, 1f)
-                    translationX = size.width * (1f - p) * backDirection
+                Box(backCard.foreground(Modifier.fillMaxSize()).graphicsLayer {
+                    val p = if (backCard.active) 1f else editorProgress.value.coerceIn(0f, 1f)
+                    translationX = size.width * (1f - p)
                     scaleX = .97f + .03f * p; scaleY = scaleX
                     shape = RoundedCornerShape((24f * (1f - p)).dp)
                     clip = p < .999f
@@ -1455,7 +1352,7 @@ private fun OverlayCalibrationDialog(
     }
 }
 
-private enum class SettingsPicker { ALARM_CARD_FORMAT, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, TIMER_INCREMENTS, STARTUP_PAGE, WORLD_STYLE }
+private enum class SettingsPicker { ALARM_CARD_FORMAT, ALARM_VOLUME, THEME, SILENCE, SNOOZE, WEEK_START, PRIVACY, PRESETS, TIMER_INCREMENTS, STARTUP_PAGE, WORLD_STYLE, WORLD_FORMAT }
 
 @Composable
 private fun DefaultStartupPageDialog(
@@ -1475,7 +1372,7 @@ private fun DefaultStartupPageDialog(
             }
         },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 DefaultStartupPage.entries.forEach { option ->
                     Row(
                         modifier = Modifier
@@ -1503,30 +1400,9 @@ private fun DefaultStartupPageDialog(
 
 @Composable
 private fun SettingsCard(
-    title: String,
-    subsection: Boolean = false,
+    title: String? = null,
     content: @Composable () -> Unit,
 ) {
-    val category = LocalSettingsCategory.current
-    if (category != null) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (subsection) {
-                Text(title, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-            } else Row(
-                Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Icon(category.icon, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                Text(category.title, style = MaterialTheme.typography.headlineMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface)
-            }
-            content()
-        }
-        return
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1538,15 +1414,17 @@ private fun SettingsCard(
                     MaterialTheme.colorScheme.surfaceContainerLow
                 }
             )
-            .padding(top = 18.dp, bottom = 8.dp),
+            .padding(top = if (title == null) 8.dp else 18.dp, bottom = 8.dp),
     ) {
-        Text(
-            title.uppercase(),
-            style = MaterialTheme.typography.labelLargeEmphasized,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-        )
-        Spacer(Modifier.height(4.dp))
+        if (title != null) {
+            Text(
+                title.uppercase(),
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).semantics { heading() },
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         content()
     }
 }
@@ -1565,7 +1443,6 @@ private fun SettingsNavigateRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .expandedSettingsTile()
             .clip(RoundedCornerShape(20.dp))
             .elasticClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1631,7 +1508,6 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .expandedSettingsTile()
             .clip(RoundedCornerShape(20.dp))
             .elasticClickable(onClick = { onCheckedChange(!checked) })
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1669,7 +1545,7 @@ private val DynamicIslandIcon = ImageVector.Builder("Dynamic Island", 24.dp, 24.
 
 @Composable
 private fun SettingIcon(icon: ImageVector) {
-    val dark = LocalSettingsCategory.current == null && isSystemInDarkTheme()
+    val dark = isSystemInDarkTheme()
     Box(
         modifier = Modifier
             .size(46.dp)
@@ -1692,7 +1568,6 @@ private fun SettingIcon(icon: ImageVector) {
 
 @Composable
 private fun SettingsDivider() {
-    if (LocalSettingsCategory.current != null) return
     Box(
         Modifier
             .fillMaxWidth()
@@ -1716,7 +1591,7 @@ private fun PalettePickerRow(
         else androidx.compose.material3.dynamicLightColorScheme(context)
     } else null
 
-    Column(Modifier.fillMaxWidth().expandedSettingsTile().padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(
             Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1773,7 +1648,7 @@ private fun PaletteSwatch(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(68.dp),
+        modifier = Modifier.width(68.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
     ) {
         Box(
             modifier = Modifier
@@ -1871,6 +1746,56 @@ private fun <T> ChoicePickerDialog(
 }
 
 @Composable
+private fun AlarmVolumeDialog(
+    value: AlarmVolumeRamp,
+    onDismiss: () -> Unit,
+    onDone: (AlarmVolumeRamp) -> Unit,
+) {
+    var selected by rememberSaveable(value) { mutableStateOf(value) }
+    AlertDialog(
+        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
+        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
+        onDismissRequest = onDismiss,
+        title = { Text("Gradual volume increase") },
+        confirmButton = { TextButton(onClick = { onDone(selected) }) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Wake up gently as your alarm gradually increases in volume.")
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    repeat(9) { index ->
+                        val curve = 1f + selected.seconds / 120f
+                        val fraction = if (selected == AlarmVolumeRamp.OFF) 1f else
+                            (index / 8.0).pow(curve.toDouble()).toFloat()
+                        val height by androidx.compose.animation.core.animateDpAsState(
+                            (6 + 30 * fraction).dp, label = "Volume bar",
+                        )
+                        Box(Modifier.width(10.dp).height(height)
+                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)))
+                    }
+                }
+                AlarmVolumeRamp.entries.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .selectable(selected == option, role = androidx.compose.ui.semantics.Role.RadioButton) { selected = option }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected == option, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
 private fun ThemePickerDialog(
     value: DarkMode,
     onDismiss: () -> Unit,
@@ -1887,19 +1812,21 @@ private fun ThemePickerDialog(
 }
 
 @Composable
-private fun PrivacyDialog(onDismiss: () -> Unit) {
+private fun PrivacyDialog(onDismiss: () -> Unit, onOpenPolicy: () -> Unit) {
     AlertDialog(
         properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
         modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
         onDismissRequest = onDismiss,
         title = { Text("Privacy") },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onOpenPolicy) { Text("Privacy policy") } },
         text = {
             Text(
                 "No accounts, analytics, crash reporting or advertising ID. The app has no " +
                     "INTERNET permission, so it cannot make network connections. Your alarms, " +
                     "timers, world clocks and preferences remain on your device.",
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
     )
@@ -2143,7 +2070,12 @@ private fun DurationPickerControls(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        HorizontalEdgeBlurContainer(fadeLength = 16.dp) {
+        Box(Modifier.progressiveFalloffs(
+            background = MaterialTheme.colorScheme.surfaceContainerHigh,
+            startBand = 16.dp,
+            endBand = 16.dp,
+            vertical = false,
+        )) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -2215,120 +2147,6 @@ private fun PresetNumberField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = modifier.onFocusChanged { focused = it.isFocused },
     )
-}
-
-@Composable
-private fun HorizontalEdgeBlurContainer(
-    modifier: Modifier = Modifier,
-    fadeLength: Dp = 20.dp,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawWithContent {
-                // Step 1: Draw base scrolling horizontal content
-                drawContent()
-
-                val width = size.width
-                val height = size.height
-                val fadePx = fadeLength.toPx()
-
-                if (width <= 0f || height <= 0f || fadePx <= 0f) return@drawWithContent
-
-                // Step 2: On Android 12+, render genuine progressive hardware blur overlays at left and right edges
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    drawIntoCanvas { canvas ->
-                        val nativeCanvas = canvas.nativeCanvas
-
-                        val blurPaint = Paint().apply {
-                            isAntiAlias = true
-                            setPaintBlurEffect(this, 24f, Shader.TileMode.DECAL)
-                        }
-
-                        // Left edge hardware blur overlay
-                        val leftSave = nativeCanvas.saveLayer(
-                            0f, 0f, fadePx, height, blurPaint
-                        )
-                        drawContent()
-
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Black,
-                                    Color.Black.copy(alpha = 0.60f),
-                                    Color.Transparent,
-                                ),
-                                startX = 0f,
-                                endX = fadePx,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                        nativeCanvas.restoreToCount(leftSave)
-
-                        // Right edge hardware blur overlay
-                        val rightStart = width - fadePx
-                        if (rightStart > 0f) {
-                            val rightSave = nativeCanvas.saveLayer(
-                                rightStart, 0f, width, height, blurPaint
-                            )
-                            drawContent()
-
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.60f),
-                                        Color.Black,
-                                    ),
-                                    startX = rightStart,
-                                    endX = width,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                            nativeCanvas.restoreToCount(rightSave)
-                        }
-                    }
-                }
-
-                // Step 3: Draw smooth alpha gradient falloff at left & right edges
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black,
-                        ),
-                        startX = 0f,
-                        endX = fadePx,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Black,
-                            Color.Transparent,
-                        ),
-                        startX = width - fadePx,
-                        endX = width,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    ) {
-        content()
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.S)
-private fun setPaintBlurEffect(paint: Paint, radius: Float, tileMode: Shader.TileMode) {
-    runCatching {
-        val method = paint.javaClass.getMethod("setRenderEffect", RenderEffect::class.java)
-        method.invoke(paint, RenderEffect.createBlurEffect(radius, radius, tileMode))
-    }
 }
 
 /** Material's minimum dialog width must yield to real side gutters in compact windows. */

@@ -24,17 +24,82 @@ import kotlinx.coroutines.sync.withLock
  */
 object TimerScheduler {
 
-    private val incrementMutex = Mutex()
+    private val changes = Mutex()
 
-    internal suspend fun addIncrement(context: Context, store: ClockStore, background: Boolean) {
-        incrementMutex.withLock {
+    internal suspend fun start(context: Context, store: ClockStore, timer: ClockTimer) {
+        changes.withLock {
+            AlarmService.finishTimer()
+            store.putTimer(timer)
+            sync(context, timer)
+        }
+    }
+
+    internal suspend fun toggle(
+        context: Context,
+        store: ClockStore,
+        expectedId: Long = -1L,
+        expectedState: TimerState? = null,
+    ) {
+        changes.withLock {
+            val timer = store.timerNow()?.takeIf { expectedId == -1L || it.id == expectedId } ?: return
+            if (expectedState != null && timer.state != expectedState) return
+            val now = SystemClock.elapsedRealtime()
+            val next = when (timer.state) {
+                TimerState.RUNNING -> {
+                    val remaining = timer.remaining(now)
+                    if (remaining.isZero) return
+                    timer.copy(state = TimerState.PAUSED, pausedRemaining = remaining)
+                }
+                TimerState.PAUSED -> timer.copy(state = TimerState.RUNNING,
+                    deadlineElapsedMillis = now + timer.pausedRemaining.toMillis())
+                else -> return
+            }
+            store.putTimer(next)
+            sync(context, next)
+        }
+    }
+
+    internal suspend fun cancel(context: Context, store: ClockStore, expectedId: Long = -1L) {
+        changes.withLock {
+            if (expectedId != -1L && store.timerNow()?.id != expectedId) return
+            AlarmService.finishTimer()
+            store.putTimer(null)
+            sync(context, null)
+        }
+    }
+
+    internal suspend fun addIncrement(
+        context: Context,
+        store: ClockStore,
+        background: Boolean,
+        expectedId: Long = -1L,
+    ) {
+        changes.withLock {
+            val current = store.timerNow() ?: return
+            if (expectedId != -1L && (current.id != expectedId || current.state == TimerState.FINISHED)) return
             val timer = store.addTimerIncrement(background) ?: return
             sync(context, timer)
         }
     }
 
+    internal suspend fun expire(context: Context, store: ClockStore) {
+        changes.withLock {
+            val timer = store.timerNow() ?: return
+            if (timer.state != TimerState.RUNNING) return
+            if (!timer.remaining(SystemClock.elapsedRealtime()).isZero) {
+                sync(context, timer)
+                return
+            }
+            store.putTimer(timer.copy(state = TimerState.FINISHED))
+            Notifications.hideTimer(context)
+            androidx.core.content.ContextCompat.startForegroundService(
+                context, Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_START_TIMER),
+            )
+        }
+    }
+
     internal suspend fun refreshIncrementLabel(context: Context, store: ClockStore) {
-        incrementMutex.withLock {
+        changes.withLock {
             val increment = store.settingsNow().timers.backgroundIncrementSeconds
             val timer = store.timerNow()?.takeIf { it.state != TimerState.FINISHED } ?: return
             Notifications.showTimer(context, timer, increment)
@@ -50,7 +115,7 @@ object TimerScheduler {
         val pi = expiryIntent(context)
         am.cancel(pi)
 
-        if (timer == null) {
+        if (timer == null || timer.state == TimerState.FINISHED) {
             Notifications.hideTimer(context)
             return
         }

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         setIntent(intent)
         startTab = intent.getStringExtra(Notifications.EXTRA_TAB)
         navigationRequestId++

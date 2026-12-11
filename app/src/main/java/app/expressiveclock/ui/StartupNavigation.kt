@@ -10,7 +10,7 @@ internal fun resolveStartupNavigation(
     val requested = Tab.entries.firstOrNull { it.key == requestedKey }
     return when {
         requested != null && handledRequestId != requestId -> StartupNavigation(requested, requestId)
-        current == null && settingsLoaded -> StartupNavigation(defaultTab, handledRequestId)
+        settingsLoaded && handledRequestId != requestId -> StartupNavigation(defaultTab, requestId)
         else -> StartupNavigation(current, handledRequestId)
     }
 }

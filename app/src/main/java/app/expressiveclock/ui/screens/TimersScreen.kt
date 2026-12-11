@@ -1,5 +1,6 @@
 package app.expressiveclock.ui.screens
 
+import app.expressiveclock.ui.responsive.persistentScrollEdges
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
@@ -27,7 +28,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -254,7 +254,7 @@ fun TimersScreen(
                 val bodySpacing = 4.dp + 6.dp + 24.dp + 18.dp + 18.dp
                 val keyHeight = timerKeyHeight(maxHeight, readoutHeight, presetSpace, bodySpacing)
                 AnimatedContent(
-                    modifier = Modifier.verticalScroll(bodyScroll).graphicsLayer { clip = false },
+                    modifier = Modifier.persistentScrollEdges(bodyScroll).graphicsLayer { clip = false },
                     targetState = active,
                     transitionSpec = {
                         if (targetState) {

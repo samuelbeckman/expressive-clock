@@ -32,7 +32,8 @@ import androidx.compose.ui.unit.sp
 import app.expressiveclock.core.WorldCity
 import app.expressiveclock.ui.WorldClockDigitalReadout
 import app.expressiveclock.ui.MechanicalText
-import app.expressiveclock.ui.rememberSystem24HourFormat
+import app.expressiveclock.ui.remember24HourFormat
+import app.expressiveclock.data.HourFormat
 import app.expressiveclock.ui.rememberWallTicker
 import app.expressiveclock.ui.sheets.prettify
 import app.expressiveclock.ui.theme.WorldClockType
@@ -58,6 +59,7 @@ internal fun WideClockPages(
     showAlarmEditor: Boolean,
     alarmEditor: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    worldHourFormat: HourFormat = HourFormat.SYSTEM,
 ) {
     val presentation = LocalWorldClockPresentation.current
     val toggleScope = rememberCoroutineScope()
@@ -77,7 +79,7 @@ internal fun WideClockPages(
     }
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val use24h = rememberSystem24HourFormat()
+    val use24h = remember24HourFormat(if (worldSelected) worldHourFormat else HourFormat.SYSTEM)
     val scrollConnection = remember(worldSelected, clockOnly) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -125,11 +127,13 @@ internal fun WideClockPages(
                 // pane fade compounds opacity and makes faint lighting arrive late.
             }
             .inactiveClockPane(!worldSelected), contentAlignment = Alignment.Center) {
-            SavedLocationGrid(cities = cities, localCity = local,
-                onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId,
-                nowUtcMillis = now, onSelectCity = onSelectCity,
-                state = LocalWorldClockPresentation.current.grid,
-                entranceVisible = worldSelected, centreShortContent = true, modifier = Modifier.fillMaxSize())
+            androidx.compose.runtime.CompositionLocalProvider(LocalWorldHourFormat provides worldHourFormat) {
+                SavedLocationGrid(cities = cities, localCity = local,
+                    onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId,
+                    nowUtcMillis = now, onSelectCity = onSelectCity,
+                    state = LocalWorldClockPresentation.current.grid,
+                    entranceVisible = worldSelected, centreShortContent = true, modifier = Modifier.fillMaxSize())
+            }
         }
         // No AnimatedContent or keys around the clock: the hands and second-hand frame source
         // survive every Alarm/World switch, including interrupted position animations.
@@ -160,7 +164,7 @@ internal fun WideClockPages(
                     }
                 } else Modifier), contentAlignment = Alignment.Center) {
                 WorldClockHeader(clockCity, now, dial,
-                    presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), showDetails = false)
+                    presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), showDetails = false, use24h = use24h)
             }
 
             Box(Modifier.offset {

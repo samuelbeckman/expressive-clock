@@ -17,6 +17,7 @@ data class ClockSettings(
     val theme: ThemeSettings = ThemeSettings(),
     val defaultStartupPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
     val hasCompletedInitialSetup: Boolean = false,
+    val lastPrimaryPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
 )
 
 data class AlarmSettings(
@@ -24,10 +25,21 @@ data class AlarmSettings(
     /** Minutes a ringing alarm keeps going before it gives up. **0 means never.** */
     val silenceAfterMinutes: Int = 10,
     val snoozeMinutes: Int = 10,
-    val cards24Hour: Boolean = false,
+    val hourFormat: HourFormat = HourFormat.SYSTEM,
     val weekStart: WeekStart = WeekStart.SYSTEM,
     val showLabels: Boolean = true,
+    val volumeRamp: AlarmVolumeRamp = AlarmVolumeRamp.OFF,
 )
+
+enum class AlarmVolumeRamp(val seconds: Int, val label: String) {
+    OFF(0, "Off"),
+    SHORT(15, "15 seconds"),
+    MEDIUM(30, "30 seconds"),
+    LONG(60, "1 minute"),
+    EXTRA_LONG(120, "2 minutes");
+
+    val summary: String get() = if (this == OFF) label else "Increase volume over $label"
+}
 
 enum class WorldClockStyle(val label: String) { ANALOGUE("Analogue"), DIGITAL("Digital") }
 
@@ -118,7 +130,8 @@ enum class DefaultStartupPage(val label: String, val tabKey: String) {
     ALARMS("Alarms", Notifications.TAB_ALARMS),
     WORLD("World Clock", "world"),
     TIMER("Timer", Notifications.TAB_TIMERS),
-    STOPWATCH("Stopwatch", Notifications.TAB_STOPWATCH);
+    STOPWATCH("Stopwatch", Notifications.TAB_STOPWATCH),
+    LAST_USED("Last used", "");
 
     companion object {
         fun fromName(name: String?): DefaultStartupPage {

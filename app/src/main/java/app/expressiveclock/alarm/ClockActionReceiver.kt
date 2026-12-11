@@ -27,20 +27,21 @@ class ClockActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val id = intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L)
+        // Older timer notifications used zero, and overlay buttons omit the ID.
+        val expectedTimerId = if (id == 0L) -1L else id
+        val token = intent.getStringExtra(AlarmService.EXTRA_RING_TOKEN)
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(Dispatchers.Main.immediate).launch {
             val store = ClockStore(app)
             try {
                 when (intent.action) {
-                    ACTION_SNOOZE -> snooze(app, store, id)
-                    ACTION_DISMISS -> AlarmService.stop(app)
-                    ACTION_TIMER_TOGGLE -> timerToggle(app, store)
-                    ACTION_TIMER_ADD -> TimerScheduler.addIncrement(app, store, background = true)
-                    ACTION_TIMER_CANCEL -> {
-                        AlarmService.stop(app)
-                        store.putTimer(null)
-                        TimerScheduler.sync(app, null)
-                    }
+                    ACTION_SNOOZE -> if (AlarmService.finishAlarm(token)) snooze(app, store, id) else Unit
+                    ACTION_DISMISS -> AlarmService.finishAlarm(token)
+                    ACTION_TIMER_TOGGLE -> TimerScheduler.toggle(app, store)
+                    ACTION_TIMER_PAUSE -> TimerScheduler.toggle(app, store, expectedTimerId, TimerState.RUNNING)
+                    ACTION_TIMER_RESUME -> TimerScheduler.toggle(app, store, expectedTimerId, TimerState.PAUSED)
+                    ACTION_TIMER_ADD -> TimerScheduler.addIncrement(app, store, background = true, expectedId = expectedTimerId)
+                    ACTION_TIMER_CANCEL -> TimerScheduler.cancel(app, store, expectedTimerId)
                     ACTION_SW_TOGGLE -> stopwatchToggle(app, store)
                     ACTION_SW_LAP -> stopwatchLap(app, store)
                     ACTION_SW_RESET -> {
@@ -55,7 +56,6 @@ class ClockActionReceiver : BroadcastReceiver() {
     }
 
     private suspend fun snooze(context: Context, store: ClockStore, id: Long) {
-        AlarmService.stop(context)
         val minutes = store.settingsNow().alarms.snoozeMinutes
         val due = System.currentTimeMillis() + minutes * 60_000L
         val updated = store.updateAlarms { list -> list.map {
@@ -64,17 +64,6 @@ class ClockActionReceiver : BroadcastReceiver() {
             if (it.id == id) it.copy(snoozedUntilMillis = due, enabled = true) else it
         } }
         updated.firstOrNull { it.id == id }?.let { AlarmScheduler.schedule(context, it) }
-    }
-
-    private suspend fun timerToggle(context: Context, store: ClockStore) {
-        val t = store.timerNow() ?: return
-        val now = SystemClock.elapsedRealtime()
-        val next = when (t.state) {
-            TimerState.RUNNING -> t.copy(state = TimerState.PAUSED, pausedRemaining = t.remaining(now))
-            else -> t.copy(state = TimerState.RUNNING, deadlineElapsedMillis = now + t.pausedRemaining.toMillis())
-        }
-        store.putTimer(next)
-        TimerScheduler.sync(context, next)
     }
 
     private suspend fun stopwatchToggle(context: Context, store: ClockStore) {
@@ -103,6 +92,8 @@ class ClockActionReceiver : BroadcastReceiver() {
         const val ACTION_SNOOZE = "app.expressiveclock.SNOOZE"
         const val ACTION_DISMISS = "app.expressiveclock.DISMISS"
         const val ACTION_TIMER_TOGGLE = "app.expressiveclock.TIMER_TOGGLE"
+        const val ACTION_TIMER_PAUSE = "app.expressiveclock.TIMER_PAUSE"
+        const val ACTION_TIMER_RESUME = "app.expressiveclock.TIMER_RESUME"
         const val ACTION_TIMER_ADD = "app.expressiveclock.TIMER_ADD"
         const val ACTION_TIMER_CANCEL = "app.expressiveclock.TIMER_CANCEL"
         const val ACTION_SW_TOGGLE = "app.expressiveclock.SW_TOGGLE"

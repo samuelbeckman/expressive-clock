@@ -1,6 +1,8 @@
 package app.expressiveclock.ui.screens
 
-import android.graphics.Paint
+import app.expressiveclock.ui.progressiveFalloffs
+import app.expressiveclock.ui.systemBarFalloffs
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -43,13 +45,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.os.Build
 import android.text.format.DateFormat
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -70,7 +68,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.view.HapticFeedbackConstants
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
@@ -91,15 +88,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
@@ -242,6 +233,7 @@ fun AlarmsScreen(
     modifier: Modifier = Modifier,
     widePane: Boolean = false,
     showLabels: Boolean = true,
+    scrollingHeader: (@Composable () -> Unit)? = null,
 ) {
     // Track how many cards are revealed during first-launch post-onboarding stagger
     var visibleCardsCount by remember(staggerEntranceToken) {
@@ -344,11 +336,7 @@ fun AlarmsScreen(
     val windowSizeInfo = LocalAppWindowSizeInfo.current
     val nextAlarm = rememberNextAlarmDisplay(alarms)
 
-    FixedEdgeBlurContainer(
-            topInset = contentPadding.calculateTopPadding(),
-            bottomInset = contentPadding.calculateBottomPadding(),
-            modifier = modifier,
-        ) {
+    Box(modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = displayedAlarms.isEmpty(),
                 transitionSpec = {
@@ -374,21 +362,41 @@ fun AlarmsScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { isEmpty ->
                 if (isEmpty) {
-                    EmptyAlarmState(
-                        onAddAlarm = { onAddAlarm?.invoke() },
-                        contentPadding = contentPadding,
-                    )
+                    Column(Modifier.fillMaxSize()) {
+                        scrollingHeader?.invoke()
+                        EmptyAlarmState(
+                            onAddAlarm = { onAddAlarm?.invoke() },
+                            contentPadding = contentPadding,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
                     val usableWidth = maxWidth - contentPadding.calculateLeftPadding(direction) - contentPadding.calculateRightPadding(direction)
                     val columns = if (usableWidth >= 280.dp) 2 else 1
+                    val grid = rememberLazyGridState()
+                    val hasOverflow = { grid.canScrollBackward || grid.canScrollForward }
+                    val falloffs = if (widePane) Modifier.progressiveFalloffs(
+                        startBand = contentPadding.calculateTopPadding(),
+                        enabled = hasOverflow,
+                    ) else Modifier.systemBarFalloffs(
+                        enabled = hasOverflow,
+                        topPopulated = { grid.canScrollBackward },
+                        bottomPopulated = { grid.canScrollForward },
+                    )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
+                        state = grid,
+                        modifier = Modifier.fillMaxSize().then(falloffs),
                         contentPadding = contentPadding,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (scrollingHeader != null) {
+                            item(key = "alarmSettings", span = { GridItemSpan(maxLineSpan) }) {
+                                scrollingHeader()
+                            }
+                        }
                         item(key = "nextAlarm", span = { GridItemSpan(maxLineSpan) }) {
                             NextAlarmCountdown(nextAlarm, showLabels = showLabels)
                         }
@@ -483,7 +491,7 @@ internal fun InlineAlarmEditorPanel(
     onDelete: (Long) -> Unit,
 ) {
     val context = LocalContext.current
-    val is24Hour = app.expressiveclock.ui.rememberSystem24HourFormat()
+    val is24Hour = app.expressiveclock.ui.LocalAlarmCards24Hour.current
 
     val initialTime = editingAlarm?.time ?: LocalTime.of(8, 0)
     var hour by remember(editingAlarm?.id) { mutableIntStateOf(initialTime.hour) }
@@ -534,9 +542,9 @@ internal fun InlineAlarmEditorPanel(
             vibrate = vibrate,
             soundLabel = soundLabel,
             showDelete = editingAlarm != null && editingAlarm.id != 0L,
-            onHourChange = { hour = it },
+            onHourChange = { hour = it; pm = it >= 12 },
             onMinuteChange = { minute = it },
-            onPmChange = { pm = it },
+            onPmChange = { pm = it; hour = hour % 12 + if (it) 12 else 0 },
             onEditingHourChange = { editingHour = it },
             onLabelChange = { label = it },
             specificDate = specificDate,
@@ -570,142 +578,6 @@ internal fun InlineAlarmEditorPanel(
                 }
             },
         )
-    }
-}
-
-/**
- * Fixed edge blur and fade container anchored at top (Settings icon level) and bottom (Nav bar level).
- * Renders in parent layout above the scrolling alarm grid content.
- */
-@Composable
-fun FixedEdgeBlurContainer(
-    topInset: Dp,
-    bottomInset: Dp,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawWithContent {
-                // Step 1: Draw the base sharp scrolling alarm grid
-                drawContent()
-
-                val width = size.width
-                val height = size.height
-                val topInsetPx = topInset.toPx()
-                val bottomInsetPx = bottomInset.toPx()
-
-                // Step 2: On Android 12+, render genuine progressive hardware blur overlays
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    drawIntoCanvas { canvas ->
-                        val nativeCanvas = canvas.nativeCanvas
-
-                        val tileMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Shader.TileMode.DECAL
-                        } else {
-                            Shader.TileMode.CLAMP
-                        }
-
-                        val blurPaint = Paint()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            setPaintBlurEffect(blurPaint, 32f, tileMode)
-                        }
-
-                        // Fixed top edge blur overlay (from y = 0 down to Settings icon level)
-                        if (topInsetPx > 0f) {
-                            val saveCount = nativeCanvas.saveLayer(
-                                0f, 0f, width, topInsetPx, blurPaint
-                            )
-                            drawContent()
-
-                            // Organic gradient mask for top blur
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black,
-                                        Color.Black.copy(alpha = 0.70f),
-                                        Color.Transparent,
-                                    ),
-                                    startY = 0f,
-                                    endY = topInsetPx,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                            nativeCanvas.restoreToCount(saveCount)
-                        }
-
-                        // Fixed bottom edge blur overlay (from top edge of nav bar to bottom)
-                        val bottomStart = height - bottomInsetPx
-                        if (bottomInsetPx > 0f && bottomStart < height) {
-                            val saveCount = nativeCanvas.saveLayer(
-                                0f, bottomStart, width, height, blurPaint
-                            )
-                            drawContent()
-
-                            // Organic gradient mask for bottom blur
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.70f),
-                                        Color.Black,
-                                    ),
-                                    startY = bottomStart,
-                                    endY = height,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                            nativeCanvas.restoreToCount(saveCount)
-                        }
-                    }
-                }
-
-                // Step 3: Smooth organic gradient fade mask for extreme top & bottom edge dissolve
-                if (topInsetPx > 0f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.85f),
-                                Color.Black,
-                            ),
-                            startY = 0f,
-                            endY = topInsetPx,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-
-                val bottomStart = height - bottomInsetPx
-                if (bottomInsetPx > 0f && bottomStart < height) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black,
-                                Color.Black.copy(alpha = 0.85f),
-                                Color.Transparent,
-                            ),
-                            startY = bottomStart,
-                            endY = height,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
-    ) {
-        content()
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.S)
-private fun setPaintBlurEffect(paint: Paint, radius: Float, tileMode: Shader.TileMode) {
-    runCatching {
-        val method = paint.javaClass.getMethod("setRenderEffect", RenderEffect::class.java)
-        method.invoke(paint, RenderEffect.createBlurEffect(radius, radius, tileMode))
     }
 }
 
@@ -948,7 +820,10 @@ private fun AlarmTile(
 
     val use24h = app.expressiveclock.ui.LocalAlarmCards24Hour.current
     val hour12 = if (use24h) alarm.time.hour else (alarm.time.hour % 12).takeIf { it != 0 } ?: 12
-    val meridiem = if (use24h) "" else if (alarm.time.hour < 12) "AM" else "PM"
+    val locale = androidx.compose.ui.text.intl.Locale.current.platformLocale
+    val (timeText, meridiem) = remember(alarm.time, use24h, locale) {
+        app.expressiveclock.core.alarmTimeText(alarm.time, use24h, locale)
+    }
     val minutesText = "%02d".format(alarm.time.minute)
 
     BoxWithConstraints(Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxTileWidth)) {
@@ -1003,7 +878,8 @@ private fun AlarmTile(
             .clearAndSetSemantics {
                 contentDescription = buildString {
                     if (selected || showSelectionTick) append("Selected, ")
-                    append("%d:%02d %s".format(hour12, alarm.time.minute, meridiem))
+                    append(timeText)
+                    if (meridiem.isNotEmpty()) append(" $meridiem")
                     if (showLabel && alarm.label.isNotBlank()) append(", ${alarm.label}")
                     append(", ${alarm.repeatLabel()}")
                     append(if (armed) ", on" else ", off")

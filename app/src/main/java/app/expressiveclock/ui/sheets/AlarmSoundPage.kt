@@ -1,5 +1,9 @@
 package app.expressiveclock.ui.sheets
 
+import app.expressiveclock.ui.progressiveFalloffs
+import androidx.compose.foundation.lazy.rememberLazyListState
+import app.expressiveclock.ui.PredictiveBackCard
+import app.expressiveclock.ui.PredictiveBackCardHandler
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
@@ -12,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -29,8 +32,6 @@ import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import app.expressiveclock.ui.theme.ClockFace
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlin.math.sin
 import kotlin.math.abs
 import androidx.compose.material.icons.Icons
@@ -151,6 +152,7 @@ private fun AlarmSoundPage(initial: String?, onDismiss: () -> Unit, onSelected: 
         previewGeneration++
     }
     val pageProgress = remember { Animatable(0f) }
+    val backCard = remember { PredictiveBackCard() }
     var closing by remember { mutableStateOf(false) }
     fun close(apply: Boolean = false) {
         if (closing) return
@@ -176,14 +178,13 @@ private fun AlarmSoundPage(initial: String?, onDismiss: () -> Unit, onSelected: 
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = false, dismissOnClickOutside = false)) {
         LaunchedEffect(Unit) { pageProgress.animateTo(1f, tween(360, easing = FastOutSlowInEasing)) }
-        PredictiveBackHandler(enabled = !closing) { events ->
-            try {
-                events.collect { event -> pageProgress.snapTo(1f - event.progress.coerceIn(0f, 1f)) }
+        PredictiveBackCardHandler(backCard, enabled = !closing) { animated ->
+            if (animated) {
+                closing = true
+                stop()
+                onDismiss()
+            } else {
                 close()
-            } catch (_: CancellationException) {
-                withContext(NonCancellable) {
-                    if (!closing) pageProgress.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
-                }
             }
         }
         val view = LocalView.current
@@ -221,8 +222,16 @@ private fun AlarmSoundPage(initial: String?, onDismiss: () -> Unit, onSelected: 
                     })
                 }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                    LazyColumn(Modifier.widthIn(max = 840.dp).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 24.dp),
+                    val soundsState = rememberLazyListState()
+                    LazyColumn(
+                        Modifier.widthIn(max = 840.dp).fillMaxWidth().progressiveFalloffs(
+                            background = MaterialTheme.colorScheme.surface,
+                            startBand = 24.dp,
+                            endBand = 24.dp,
+                            enabled = { soundsState.canScrollForward || soundsState.canScrollBackward },
+                        ),
+                        state = soundsState,
+                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         item(key = "featured") {
                             FeaturedSound(selectedName, selectedSource, draft != SILENT,

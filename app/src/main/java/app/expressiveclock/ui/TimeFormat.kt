@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.expressiveclock.data.HourFormat
 
 /** Event-driven: updates visible text after system preference changes without polling. */
 @Composable
@@ -36,3 +37,11 @@ internal fun rememberSystem24HourFormat(): Boolean {
     }
     return use24h
 }
+
+@Composable
+internal fun remember24HourFormat(format: HourFormat): Boolean =
+    when (format) {
+        HourFormat.SYSTEM -> rememberSystem24HourFormat()
+        HourFormat.H12 -> false
+        HourFormat.H24 -> true
+    }

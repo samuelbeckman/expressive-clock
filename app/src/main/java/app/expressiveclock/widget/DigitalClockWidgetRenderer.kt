@@ -50,7 +50,7 @@ object DigitalClockWidgetRenderer {
             android.util.Log.e("DigitalClockWidget", "Rendering native clock fallback", error)
             RemoteViews(context.packageName, R.layout.widget_digital_initial).apply {
                 setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(
-                    context, 0, Intent(context, MainActivity::class.java),
+                    context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             }
         }
@@ -115,7 +115,7 @@ object DigitalClockWidgetRenderer {
             PendingIntent.getActivity(
                 context,
                 0,
-                Intent(context, MainActivity::class.java),
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ),
         )

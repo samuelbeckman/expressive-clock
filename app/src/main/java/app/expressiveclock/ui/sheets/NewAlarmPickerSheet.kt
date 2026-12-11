@@ -44,7 +44,7 @@ fun NewAlarmPickerSheet(
         }
     }
     val context = LocalContext.current
-    val is24Hour = app.expressiveclock.ui.rememberSystem24HourFormat()
+    val is24Hour = app.expressiveclock.ui.LocalAlarmCards24Hour.current
 
     var hour by rememberSaveable { mutableStateOf(initial.time.hour) }
     var minute by rememberSaveable { mutableStateOf(initial.time.minute) }
@@ -97,9 +97,9 @@ fun NewAlarmPickerSheet(
                 if (date != null || initial.hasSpecificDate) dayMask = 0
             },
             showDelete = false,
-            onHourChange = { hour = it },
+            onHourChange = { hour = it; pm = it >= 12 },
             onMinuteChange = { minute = it },
-            onPmChange = { pm = it },
+            onPmChange = { pm = it; hour = hour % 12 + if (it) 12 else 0 },
             onEditingHourChange = { editingHour = it },
             onLabelChange = { label = it },
             onToggleDay = { day ->

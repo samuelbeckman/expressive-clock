@@ -1,5 +1,6 @@
 package app.expressiveclock.widget
 
+import app.expressiveclock.ui.progressiveFalloffs
 import android.annotation.SuppressLint
 import android.app.WallpaperManager
 import android.content.Context
@@ -325,61 +326,32 @@ fun WidgetConfigScreen(
                 }
             }
 
-            // Customisation Controls Scroll View with top and bottom progressive fade overlays
-            Box(modifier = Modifier.weight(1f)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(mainScrollState),
-                ) {
-                    Spacer(Modifier.height(8.dp))
-                    AnimatedContent(
-                        targetState = config.type,
-                        transitionSpec = {
-                            fadeIn(tween(200)).togetherWith(fadeOut(tween(150)))
-                        },
-                        label = "controlsTransition",
-                    ) { targetType ->
-                        if (targetType == WidgetType.DIGITAL) {
-                            DigitalControls(config, settings, mainScrollState) { updated -> config = updated }
-                        } else {
-                            AnalogControls(config, settings) { updated -> config = updated }
-                        }
+            // Keep the live preview and Save action in view while the controls scroll.
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .progressiveFalloffs(
+                        background = MaterialTheme.colorScheme.surface,
+                        startBand = 16.dp,
+                        endBand = 20.dp,
+                        enabled = { mainScrollState.maxValue in 1 until Int.MAX_VALUE },
+                    )
+                    .verticalScroll(mainScrollState),
+            ) {
+                Spacer(Modifier.height(16.dp))
+                AnimatedContent(
+                    targetState = config.type,
+                    transitionSpec = {
+                        fadeIn(tween(200)).togetherWith(fadeOut(tween(150)))
+                    },
+                    label = "controlsTransition",
+                ) { targetType ->
+                    if (targetType == WidgetType.DIGITAL) {
+                        DigitalControls(config, settings, mainScrollState) { updated -> config = updated }
+                    } else {
+                        AnalogControls(config, settings) { updated -> config = updated }
                     }
-                    Spacer(Modifier.height(36.dp))
                 }
-
-                // Top progressive fade overlay
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(16.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surface,
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                                ),
-                            ),
-                        ),
-                )
-
-                // Bottom progressive fade overlay
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(20.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                                    MaterialTheme.colorScheme.surface,
-                                ),
-                            ),
-                        ),
-                )
+                Spacer(Modifier.height(36.dp))
             }
 
             // Primary Save Pill Button
