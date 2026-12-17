@@ -496,6 +496,14 @@ fun SettingsScreen(
             if (destination == SettingsPage.STOPWATCH) SettingsCard() {
                 SettingsSwitchRow(
                     icon = Icons.Outlined.Timer,
+                    title = "Show hours",
+                    subtitle = "Use hours and minutes after one hour",
+                    checked = settings.stopwatchShowHours,
+                    onCheckedChange = { value -> onChange { it.copy(stopwatchShowHours = value) } },
+                )
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Outlined.Timer,
                     title = "Keep screen awake",
                     subtitle = "While viewing a running stopwatch",
                     checked = settings.keepStopwatchAwake,

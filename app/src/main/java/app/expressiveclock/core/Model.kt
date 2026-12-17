@@ -250,18 +250,16 @@ fun Duration.clockFormat(withHours: Boolean = false): String {
     return if (h > 0 || withHours) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-/** The stopwatch prints hundredths; anything slower would look frozen. */
-fun Duration.stopwatchParts(): Triple<String, String, String> {
-    val ms = toMillis().coerceAtLeast(0)
-    val h = ms / 3_600_000
-    val m = (ms % 3_600_000) / 60_000
-    val s = (ms % 60_000) / 1000
-    val cs = (ms % 1000) / 10
-    return if (h > 0) {
-        Triple("%02d".format(h), "%02d".format(m), "%02d".format(s))
+/** The leading field is either total minutes or hours and minutes. Keep hundredths in both modes. */
+fun Duration.stopwatchParts(showHours: Boolean): Triple<String, String, String> {
+    val elapsed = if (isNegative) Duration.ZERO else this
+    val totalMinutes = elapsed.seconds / 60
+    val leading = if (showHours && totalMinutes >= 60) {
+        "%d:%02d".format(totalMinutes / 60, totalMinutes % 60)
     } else {
-        Triple("%02d".format(m), "%02d".format(s), "%02d".format(cs))
+        "%02d".format(totalMinutes)
     }
+    return Triple(leading, "%02d".format(elapsed.seconds % 60), "%02d".format(elapsed.nano / 10_000_000))
 }
 
 /** Splits a wall time into the concept's three parts: hour, minute, and the meridiem. */

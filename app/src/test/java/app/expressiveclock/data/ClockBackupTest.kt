@@ -27,6 +27,7 @@ class ClockBackupTest {
             alarms = AlarmSettings(volumeRamp = AlarmVolumeRamp.FIVE_SECONDS),
             timers = TimerSettings(presets = listOf(TimerPreset(60, "Tea"), TimerPreset(120), TimerPreset(300, "Pasta"), TimerPreset(600)), keepScreenAwake = true),
             keepStopwatchAwake = true,
+            stopwatchShowHours = true,
         ),
         listOf(alarm), cities,
         listOf(WidgetConfig(type = WidgetType.DIGITAL, backgroundOpacity = 35,
@@ -39,8 +40,15 @@ class ClockBackupTest {
         assertEquals(backup.settings.timers, restored.settings.timers)
         assertEquals(5, restored.settings.alarms.volumeRamp.seconds)
         assertTrue(restored.settings.keepStopwatchAwake)
+        assertTrue(restored.settings.stopwatchShowHours)
         assertEquals(backup.widgetStyles, restored.widgetStyles)
         assertEquals(alarm.copy(snoozedUntilMillis = null), restored.alarms.single())
+    }
+
+    @Test fun olderBackupWithoutStopwatchFormatUsesTotalMinutes() {
+        val legacy = JSONObject(ClockBackupCodec.encode(backup))
+        legacy.getJSONObject("settings").remove("stopwatchShowHours")
+        assertFalse(ClockBackupCodec.decode(legacy.toString()).settings.stopwatchShowHours)
     }
 
     @Test fun invalidFilesAndUnknownVersionsAreRejected() {

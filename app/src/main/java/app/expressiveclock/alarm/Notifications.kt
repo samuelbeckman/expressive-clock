@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationCompat.Metric.TimeDifference
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
 import app.expressiveclock.MainActivity
@@ -20,6 +22,8 @@ import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.Stopwatch
 import app.expressiveclock.core.TimerState
 import app.expressiveclock.core.clockFormat
+import java.time.Duration
+import java.time.Instant
 
 /**
  * Every channel and every notification the app posts.
@@ -28,14 +32,12 @@ import app.expressiveclock.core.clockFormat
  *
  * They do not need one. A countdown is a *deadline*, not a process: the remaining time is
  * `deadline − elapsedRealtime()`, correct whether or not this app has run since. So the ongoing
- * notification is posted once with `setUsesChronometer` and the system renders the ticking digits
+ * notification carries a metric or chronometer and the system renders the ticking digits
  * itself, at zero cost to the app, for as long as the notification exists. Notifications outlive
  * the process that posted them. A foreground service would burn a wakelock to recompute a number
  * the platform can derive from a timestamp.
  *
- * `setChronometerCountDown(true)` is what makes the timer count *down* rather than up; it needs
- * API 24 and the app's floor is 26. The expiry itself is an exact alarm, so nothing has to be
- * awake to notice it.
+ * Timer expiry is an exact alarm, so nothing has to be awake to notice it.
  *
  * The ringer is the one thing that does take a foreground service, because looping audio is real
  * ongoing work (see [AlarmService]).
@@ -83,9 +85,10 @@ object Notifications {
 
     fun showTimer(context: Context, timer: ClockTimer, incrementSeconds: Int) {
         val running = timer.state == TimerState.RUNNING
+        val title = timer.label.ifBlank { "Timer" }
         val b = NotificationCompat.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_timer)
-            .setContentTitle(timer.label.ifBlank { "Timer" })
+            .setContentTitle(title)
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -100,18 +103,8 @@ object Notifications {
             .addAction(0, "+${formatTimerIncrement(incrementSeconds)}", broadcast(context, ClockActionReceiver.ACTION_TIMER_ADD, 21, timer.id))
             .addAction(0, "Cancel", broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 22, timer.id))
 
-        if (running) {
-            // The platform ticks this. `when` is the moment it reaches zero.
-            b.setUsesChronometer(true)
-                .setChronometerCountDown(true)
-                .setWhen(System.currentTimeMillis() + timer.remaining(SystemClock.elapsedRealtime()).toMillis())
-                .setShowWhen(true)
-        } else {
-            b.setUsesChronometer(false)
-                .setShowWhen(false)
-                .setContentText("Paused · ${timer.pausedRemaining.clockFormat()}")
-        }
-        postActivity(context, ID_TIMER, b, running)
+        val now = SystemClock.elapsedRealtime()
+        postActivity(context, ID_TIMER, b, title, running, timer.remaining(now), now, countdown = true)
     }
 
     fun hideTimer(context: Context) {
@@ -143,17 +136,8 @@ object Notifications {
                 ),
             )
 
-        if (sw.running) {
-            // Counting up: `when` is the instant it started, which the platform subtracts from now.
-            b.setUsesChronometer(true)
-                .setWhen(System.currentTimeMillis() - sw.elapsed(SystemClock.elapsedRealtime()).toMillis())
-                .setShowWhen(true)
-        } else {
-            b.setUsesChronometer(false)
-                .setShowWhen(false)
-                .setContentText("Paused · ${sw.accumulated.clockFormat(withHours = true)}")
-        }
-        postActivity(context, ID_STOPWATCH, b, sw.running)
+        val now = SystemClock.elapsedRealtime()
+        postActivity(context, ID_STOPWATCH, b, "Stopwatch", sw.running, sw.elapsed(now), now, countdown = false)
     }
 
     fun hideStopwatch(context: Context) {
@@ -200,7 +184,32 @@ object Notifications {
      * Checking here once is cheaper than a try/catch at every call site and it fails the way it
      * should: the alarm still rings, it is just not announced.
      */
-    private fun postActivity(context: Context, id: Int, builder: NotificationCompat.Builder, running: Boolean) {
+    private fun postActivity(
+        context: Context, id: Int, builder: NotificationCompat.Builder, title: String,
+        running: Boolean, duration: Duration, nowElapsed: Long, countdown: Boolean,
+    ) {
+        val time = ActivityNotificationTime(running, duration, nowElapsed, countdown)
+        if (!running) builder.setContentText("Paused · ${time.display}")
+        if (Build.VERSION.SDK_INT >= 37) {
+            val label = when {
+                !running -> "Paused"
+                countdown -> "Remaining"
+                else -> "Elapsed"
+            }
+            builder.setShowWhen(false)
+                .setStyle(NotificationCompat.MetricStyle()
+                    .addMetric(NotificationCompat.Metric(time.metric(System.currentTimeMillis()), label))
+                    .setCriticalMetric(0))
+        } else if (running) {
+            // Legacy Live Updates require a system template. Keep its native chronometer.
+            builder.setUsesChronometer(true)
+                .setChronometerCountDown(countdown)
+                .setWhen(System.currentTimeMillis() + (time.baseElapsed - nowElapsed))
+                .setShowWhen(true)
+        } else {
+            builder.setShowWhen(false)
+        }
+
         if (running && Build.VERSION.SDK_INT >= 36) {
             val manager = context.getSystemService<NotificationManager>()
             if (manager?.canPostPromotedNotifications() == true) {
@@ -212,6 +221,18 @@ object Notifications {
                 }
                 builder.setRequestPromotedOngoing(false)
             }
+        }
+        if (Build.VERSION.SDK_INT < 37) {
+            val layout = RemoteViews(context.packageName, R.layout.notification_activity_time)
+            layout.setTextViewText(R.id.activity_time_label, if (running) title else "$title · Paused")
+            layout.setChronometer(R.id.activity_time, time.baseElapsed, null, running)
+            layout.setChronometerCountDown(R.id.activity_time, countdown)
+            if (!running) layout.setTextViewText(R.id.activity_time, time.display)
+            builder.setUsesChronometer(false)
+                .setShowWhen(false)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(layout)
+                .setCustomBigContentView(layout)
         }
         post(context, id, builder.build())
     }
@@ -237,5 +258,32 @@ object Notifications {
         try { nm.notify(id, n) }
         catch (_: SecurityException) { /* Permission may be revoked between check and post. */ }
         catch (error: RuntimeException) { android.util.Log.w("ClockNotification", "Unable to post notification", error) }
+    }
+}
+
+/** The same monotonic anchor drives metrics and both legacy chronometers. */
+internal data class ActivityNotificationTime(
+    val running: Boolean,
+    val duration: Duration,
+    val nowElapsed: Long,
+    val countdown: Boolean,
+) {
+    val baseElapsed: Long
+        get() = nowElapsed + if (countdown) duration.toMillis() else -duration.toMillis()
+
+    val display: String
+        get() = duration.clockFormat()
+
+    @androidx.annotation.RequiresApi(37)
+    fun metric(nowWallMillis: Long): TimeDifference {
+        val format = TimeDifference.FORMAT_CHRONOMETER
+        return when {
+            running && countdown -> TimeDifference.forTimer(baseElapsed, format)
+            running && baseElapsed >= 0 -> TimeDifference.forStopwatch(baseElapsed, format)
+            // An accumulated session can resume shortly after reboot and predate this boot.
+            running -> TimeDifference.forStopwatch(Instant.ofEpochMilli(nowWallMillis - duration.toMillis()), format)
+            countdown -> TimeDifference.forPausedTimer(duration, format)
+            else -> TimeDifference.forPausedStopwatch(duration, format)
+        }
     }
 }

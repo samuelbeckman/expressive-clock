@@ -78,7 +78,8 @@ internal object ClockBackupCodec {
         val defaults = settingsPreferences(ClockSettings(timers = TimerSettings(soundUri = SILENT)))
         val preferences = mutablePreferencesOf()
         defaults.asMap().forEach { (key, example) ->
-            if ((key.name == "timerSound" || key == timerPresetIdsKey) && !rawSettings.has(key.name)) return@forEach
+            val optionalKey = key.name == "timerSound" || key.name == "stopwatchShowHours" || key == timerPresetIdsKey
+            if (optionalKey && !rawSettings.has(key.name)) return@forEach
             val value = rawSettings.get(key.name)
             when (example) {
                 is String -> {
@@ -101,7 +102,7 @@ internal object ClockBackupCodec {
         }
         val settings = preferences.toSettings()
         val canonical = settingsPreferences(settings).asMap().filterKeys {
-            it != timerPresetIdsKey || rawSettings.has(it.name)
+            (it != timerPresetIdsKey && it.name != "stopwatchShowHours") || rawSettings.has(it.name)
         }
         require(canonical == preferences.asMap()) { "Invalid clock settings." }
 

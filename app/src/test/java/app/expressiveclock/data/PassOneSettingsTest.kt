@@ -7,6 +7,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PassOneSettingsTest {
+    @Test fun stopwatchHoursDefaultsOffAndRoundTrips() {
+        val prefs = mutablePreferencesOf()
+        assertEquals(false, prefs.toSettings().stopwatchShowHours)
+        prefs.writeSettings(ClockSettings(stopwatchShowHours = true))
+        assertEquals(true, prefs.toSettings().stopwatchShowHours)
+    }
+
     @Test fun freshInstallUsesSystemTimeAndLeavesRampingOff() {
         val settings = mutablePreferencesOf().toSettings()
         assertEquals(HourFormat.SYSTEM, settings.alarms.hourFormat)

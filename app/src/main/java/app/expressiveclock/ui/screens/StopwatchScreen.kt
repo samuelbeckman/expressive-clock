@@ -98,6 +98,7 @@ import app.expressiveclock.ui.responsive.TwoPaneLayout
 @Composable
 fun StopwatchScreen(
     stopwatch: Stopwatch,
+    showHours: Boolean,
     nowElapsedMillis: Long,
     onToggle: () -> Unit,
     onStart: () -> Unit,
@@ -125,6 +126,7 @@ fun StopwatchScreen(
     if (LocalAppWindowSizeInfo.current.isExpanded) {
         ExpandedStopwatch(
             stopwatch = stopwatch,
+            showHours = showHours,
             elapsedMillis = elapsed.toMillis(),
             faceScale = faceScale.value,
             onToggle = onToggle,
@@ -236,7 +238,7 @@ fun StopwatchScreen(
                                     Offset(coordinates.size.width / 2f, coordinates.size.height / 2f))
                             }
                         }) {
-                            StopwatchFace(elapsed.toMillis(), stopwatch.running, onToggle, lighting = false)
+                            StopwatchFace(elapsed.toMillis(), showHours, stopwatch.running, onToggle, lighting = false)
                         }
                     }
                 }
@@ -259,7 +261,7 @@ fun StopwatchScreen(
                             .padding(horizontal = 20.dp)
                             .graphicsLayer { alpha = lapsAlpha.value },
                     ) {
-                        LapRow(lap, fastest == lap.index, slowest == lap.index)
+                        LapRow(lap, fastest == lap.index, slowest == lap.index, showHours)
                     }
                 }
             }
@@ -273,6 +275,7 @@ fun StopwatchScreen(
 @Composable
 private fun ExpandedStopwatch(
     stopwatch: Stopwatch,
+    showHours: Boolean,
     elapsedMillis: Long,
     faceScale: Float,
     onToggle: () -> Unit,
@@ -340,7 +343,7 @@ private fun ExpandedStopwatch(
                             scaleY = scale * faceScale
                         },
                     ) {
-                        StopwatchFace(elapsedMillis, stopwatch.running, onToggle)
+                        StopwatchFace(elapsedMillis, showHours, stopwatch.running, onToggle)
                     }
                 }
             }
@@ -389,6 +392,7 @@ private fun ExpandedStopwatch(
                                     } else Modifier) {
                                         LapRow(
                                             lap, stopwatch.fastest == lap.index, stopwatch.slowest == lap.index,
+                                            showHours = showHours,
                                             compact = true,
                                         )
                                     }
@@ -477,11 +481,11 @@ private fun ExpandedStopwatchControls(
 }
 
 @Composable
-private fun StopwatchFace(elapsedMillis: Long, running: Boolean, onToggle: () -> Unit, lighting: Boolean = true) {
+private fun StopwatchFace(elapsedMillis: Long, showHours: Boolean, running: Boolean, onToggle: () -> Unit, lighting: Boolean = true) {
     val safeMillis = elapsedMillis.coerceAtLeast(0L)
-    val hundredths = ((safeMillis % 1000L) / 10L).toInt()
-    val minutes = (safeMillis / 60000L).toInt()
-    val seconds = ((safeMillis / 1000L) % 60L).toInt()
+    val (leading, seconds, hundredths) = java.time.Duration.ofMillis(safeMillis).stopwatchParts(showHours)
+    val fontScale = LocalDensity.current.fontScale
+    val readoutSize = (42f * minOf(1f, 10f / ((leading.length + 6) * fontScale))).sp
     val primary = MaterialTheme.colorScheme.primary
     val onSurface = MaterialTheme.colorScheme.onSurface
 
@@ -596,17 +600,17 @@ private fun StopwatchFace(elapsedMillis: Long, running: Boolean, onToggle: () ->
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    "%02d:".format(minutes),
+                    "$leading:",
                     fontFamily = ClockFace.family(opticalSize = 34f, width = 100f, weight = 500, roundness = ClockFace.ROUNDED),
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                    fontSize = 42.sp,
+                    fontSize = readoutSize,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    "%02d.%02d".format(seconds, hundredths),
+                    "$seconds.$hundredths",
                     fontFamily = ClockFace.family(opticalSize = 34f, width = 100f, weight = 500, roundness = ClockFace.ROUNDED),
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                    fontSize = 42.sp,
+                    fontSize = readoutSize,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -835,7 +839,7 @@ private val LAP_ROW_HEIGHT = 48.dp
 private val LAP_GAP = 4.dp
 
 @Composable
-private fun LapRow(lap: Lap, isFastest: Boolean, isSlowest: Boolean, compact: Boolean = false) {
+private fun LapRow(lap: Lap, isFastest: Boolean, isSlowest: Boolean, showHours: Boolean, compact: Boolean = false) {
     val badge = when {
         isFastest -> MaterialTheme.colorScheme.tertiaryContainer
         isSlowest -> MaterialTheme.colorScheme.errorContainer
@@ -846,8 +850,8 @@ private fun LapRow(lap: Lap, isFastest: Boolean, isSlowest: Boolean, compact: Bo
         isSlowest -> MaterialTheme.colorScheme.onErrorContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val (m, s, cs) = lap.split.stopwatchParts()
-    val (tm, ts, tcs) = lap.total.stopwatchParts()
+    val (m, s, cs) = lap.split.stopwatchParts(showHours)
+    val (tm, ts, tcs) = lap.total.stopwatchParts(showHours)
 
     Surface(
         color = Color.Transparent,

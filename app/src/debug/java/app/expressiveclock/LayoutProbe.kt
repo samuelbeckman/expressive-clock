@@ -38,10 +38,14 @@ class LayoutProbe : Instrumentation() {
                     }
                     val seconds = (args.getString("seconds") ?: "3600").toLong().coerceIn(60, 3_600_000)
                     val duration = Duration.ofSeconds(seconds)
-                    val timer = if (command == "timer") ClockTimer(-17017, "ADB layout probe", duration, TimerState.RUNNING,
+                    val label = args.getString("label") ?: "ADB layout probe"
+                    val timer = if (command == "timer") ClockTimer(-17017, label, duration, TimerState.RUNNING,
                         SystemClock.elapsedRealtime() + duration.toMillis()) else null
                     val fixtureTimer = if (args.getString("finished") == "true") timer?.copy(state = TimerState.FINISHED) else timer
                     store.putTimer(fixtureTimer); TimerScheduler.sync(ctx, fixtureTimer)
+                    if (fixtureTimer?.state == TimerState.FINISHED && args.getString("completionFallback") == "true") {
+                        Notifications.showTimerCompletionFallback(ctx, fixtureTimer, store.settingsNow().timers.backgroundIncrementSeconds)
+                    }
                     val sw = if (command == "stopwatch") Stopwatch(true, SystemClock.elapsedRealtime(), duration) else Stopwatch()
                     store.putStopwatch(sw)
                     if (sw.running) Notifications.showStopwatch(ctx, sw) else Notifications.hideStopwatch(ctx)

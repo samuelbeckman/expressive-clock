@@ -529,6 +529,7 @@ fun ClockApp(
                         val now by rememberElapsedTicker(active = sw.running)
                         StopwatchScreen(
                             stopwatch = sw,
+                            showHours = settings.stopwatchShowHours,
                             nowElapsedMillis = now,
                             onToggle = { vm.toggleStopwatch(sw.running) },
                             onStart = { vm.toggleStopwatch(expectedRunning = false) },

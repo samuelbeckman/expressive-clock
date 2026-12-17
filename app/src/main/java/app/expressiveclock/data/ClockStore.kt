@@ -343,6 +343,7 @@ internal fun Preferences.toSettings() = ClockSettings(
         hourFormat = enumOr(this[stringPreferencesKey("hourFormat")], HourFormat.SYSTEM),
     ),
     keepStopwatchAwake = this[booleanPreferencesKey("keepStopwatchAwake")] ?: false,
+    stopwatchShowHours = this[booleanPreferencesKey("stopwatchShowHours")] ?: false,
     timers = TimerSettings(
         keepScreenAwake = this[booleanPreferencesKey("keepTimerAwake")] ?: false,
         incrementSeconds = timerIncrementSeconds(),
@@ -398,6 +399,7 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.writeSetting
     this[booleanPreferencesKey("timerVibrate")] = s.timers.vibrate
     this[booleanPreferencesKey("keepTimerAwake")] = s.timers.keepScreenAwake
     this[booleanPreferencesKey("keepStopwatchAwake")] = s.keepStopwatchAwake
+    this[booleanPreferencesKey("stopwatchShowHours")] = s.stopwatchShowHours
     this[timerIncrementKey] = s.timers.incrementSeconds
     this[backgroundTimerIncrementKey] = s.timers.backgroundIncrementSeconds
     this[intPreferencesKey("timerPresetSchema")] = TIMER_PRESET_SCHEMA_VERSION

@@ -18,6 +18,7 @@ data class ClockSettings(
     val defaultStartupPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
     val hasCompletedInitialSetup: Boolean = false,
     val keepStopwatchAwake: Boolean = false,
+    val stopwatchShowHours: Boolean = false,
     val lastPrimaryPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
 )
 

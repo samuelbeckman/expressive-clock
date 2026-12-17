@@ -8,6 +8,18 @@ import org.junit.Test
 import java.time.Duration
 
 class StopwatchTest {
+    @Test fun displayFormatKeepsPrecisionAcrossTheHourBoundary() {
+        val beforeHour = Duration.ofMillis(3_599_999)
+        for (showHours in listOf(false, true)) {
+            assertEquals(Triple("59", "59", "99"), beforeHour.stopwatchParts(showHours))
+        }
+        assertEquals(Triple("60", "00", "00"), Duration.ofHours(1).stopwatchParts(false))
+        assertEquals(Triple("1:00", "00", "00"), Duration.ofHours(1).stopwatchParts(true))
+        val longLap = Duration.ofMillis(3_909_864)
+        assertEquals(Triple("65", "09", "86"), longLap.stopwatchParts(false))
+        assertEquals(Triple("1:05", "09", "86"), longLap.stopwatchParts(true))
+    }
+
     @Test fun firstStartUsesTheTapTimestamp() {
         val running = requireNotNull(Stopwatch().toggled(now = 1_000, expectedRunning = false))
 
