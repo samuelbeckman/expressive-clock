@@ -623,7 +623,7 @@ private fun CollapsedIslandCapsule(
             // Left side: Icon anchored 6dp from left inner edge
             Icon(
                 Icons.Outlined.HourglassEmpty,
-                contentDescription = null,
+                contentDescription = timer.label.ifBlank { "Timer" },
                 tint = Color.White,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -738,6 +738,7 @@ internal fun ExpandedIslandCard(
     val isTimer = timer != null && timer.state != TimerState.FINISHED
     val nowElapsed by rememberElapsedTicker(active = isTimer || (stopwatch != null && stopwatch.running))
 
+    val timerName = timer?.label?.takeUnless { it.isBlank() || it == "Timer" }
     val value = formatFullDuration(if (isTimer && timer != null) timer.remaining(nowElapsed) else stopwatch?.elapsed(nowElapsed) ?: Duration.ZERO)
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -774,10 +775,11 @@ internal fun ExpandedIslandCard(
                 }
                 Spacer(Modifier.height(2.dp))
                 androidx.compose.foundation.text.BasicText(
-                    if (isTimer) "Time remaining" else "Elapsed time",
+                    if (isTimer) timerName ?: "Time remaining" else "Elapsed time",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium,
                         fontSize = 13.sp, color = Color.White.copy(alpha = .65f)),
                     maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                         minFontSize = 10.sp, maxFontSize = 13.sp, stepSize = .25.sp))
             }

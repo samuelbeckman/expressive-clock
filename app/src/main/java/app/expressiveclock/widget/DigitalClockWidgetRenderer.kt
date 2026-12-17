@@ -99,6 +99,29 @@ object DigitalClockWidgetRenderer {
         h: Int,
     ): RemoteViews {
         val colours = WidgetColours.resolve(context, config, settings)
+        val zone = config.worldZone
+        if (zone != null) {
+            val views = RemoteViews(context.packageName, R.layout.widget_world_clock)
+            views.setImageViewIcon(R.id.background_shape, backgroundBitmap(config, colours, w, h).toIcon())
+            views.setString(R.id.world_live_time, "setTimeZone", zone)
+            val format = settings.world.hourFormat
+            val compact = w < 85 * context.resources.displayMetrics.density
+            val twelveHourPattern = if (compact) "h:mm" else "h:mm a"
+            views.setCharSequence(R.id.world_live_time, "setFormat12Hour",
+                if (format == app.expressiveclock.data.HourFormat.H24) "HH:mm" else twelveHourPattern)
+            views.setCharSequence(R.id.world_live_time, "setFormat24Hour",
+                if (format == app.expressiveclock.data.HourFormat.H12) twelveHourPattern else "HH:mm")
+            views.setTextViewText(R.id.world_city_name, config.worldCity ?: zone.substringAfterLast('/').replace('_', ' '))
+            views.setTextColor(R.id.world_live_time, config.digitalHourColor?.toInt() ?: colours.onFace)
+            views.setTextColor(R.id.world_city_name, config.digitalDateColor?.toInt() ?: colours.onFace)
+            val size = minOf(w * (if (compact) .25f else .16f), h * .38f).coerceAtLeast(1f)
+            views.setTextViewTextSize(R.id.world_live_time, android.util.TypedValue.COMPLEX_UNIT_PX, size)
+            views.setTextViewTextSize(R.id.world_city_name, android.util.TypedValue.COMPLEX_UNIT_PX,
+                minOf(size * .70f, h * .24f))
+            views.setOnClickPendingIntent(android.R.id.background,
+                app.expressiveclock.alarm.Notifications.openApp(context, "world"))
+            return views
+        }
         val profile = NativeWidgetFonts.resolve(context, config.digitalFont, config.digitalWeight)
         val layout = profile.layout(config.digitalLayout == DigitalLayout.STACKED)
         val views = RemoteViews(context.packageName, layout)
@@ -134,29 +157,6 @@ object DigitalClockWidgetRenderer {
         datePaint: Paint,
         profile: NativeWidgetFonts.Profile,
     ): Bitmap {
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-
-        // 1. Draw Background Shape
-        if (config.digitalBackground != DigitalBackground.NONE) {
-            val rx = (w.coerceAtMost(h) * 0.22f)
-            val rect = RectF(4f, 4f, w - 4f, h - 4f)
-            if (config.digitalBackground == DigitalBackground.FILLED) {
-                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = colours.face
-                    style = Paint.Style.FILL
-                }
-                canvas.drawRoundRect(rect, rx, rx, fillPaint)
-            } else if (config.digitalBackground == DigitalBackground.OUTLINED) {
-                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = colours.outline
-                    style = Paint.Style.STROKE
-                    strokeWidth = (w.coerceAtMost(h) * 0.03f).coerceAtLeast(3f)
-                }
-                canvas.drawRoundRect(rect, rx, rx, strokePaint)
-            }
-        }
-
         val isStacked = config.digitalLayout == DigitalLayout.STACKED
         val isTimeOnly = !config.showDate && !config.showDayOfWeek
         val isCompact = config.digitalLayout == DigitalLayout.COMPACT
@@ -265,6 +265,33 @@ object DigitalClockWidgetRenderer {
             val baseline = if (showDateView) cy - size * .10f else cy + size * .32f
             top(R.id.live_row_slot, baseline, timePaint)
             top(R.id.live_date_slot, baseline + size * .48f, datePaint)
+        }
+
+        return backgroundBitmap(config, colours, w, h)
+    }
+
+    private fun backgroundBitmap(config: WidgetConfig, colours: FaceRenderer.Colours, w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        // 1. Draw Background Shape
+        if (config.digitalBackground != DigitalBackground.NONE) {
+            val rx = (w.coerceAtMost(h) * 0.22f)
+            val rect = RectF(4f, 4f, w - 4f, h - 4f)
+            if (config.digitalBackground == DigitalBackground.FILLED) {
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = withBackgroundOpacity(colours.face, config.backgroundOpacity)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(rect, rx, rx, fillPaint)
+            } else if (config.digitalBackground == DigitalBackground.OUTLINED) {
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colours.outline
+                    style = Paint.Style.STROKE
+                    strokeWidth = (w.coerceAtMost(h) * 0.03f).coerceAtLeast(3f)
+                }
+                canvas.drawRoundRect(rect, rx, rx, strokePaint)
+            }
         }
 
         return bmp

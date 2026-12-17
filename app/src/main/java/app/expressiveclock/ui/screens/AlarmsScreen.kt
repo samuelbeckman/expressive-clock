@@ -2,6 +2,7 @@ package app.expressiveclock.ui.screens
 
 import app.expressiveclock.ui.progressiveFalloffs
 import app.expressiveclock.ui.systemBarFalloffs
+import app.expressiveclock.ui.dockFalloffContentPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
@@ -34,6 +35,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -215,6 +218,15 @@ private const val DAY_BLOCK_DP = 91f
 /** The constant slice of space between letters. The scale is derived from it, not tuned. */
 private const val DAY_TRACKING_DP = 2.2f
 
+internal const val AlarmCardRemovalMillis = 360
+internal const val AlarmCardPlacementStiffness = 380f
+internal fun <T> alarmCardPlacementSpring() = spring<T>(stiffness = AlarmCardPlacementStiffness, dampingRatio = 0.68f)
+internal val AlarmCardEnter = fadeIn(tween(180)) +
+    scaleIn(initialScale = 0.86f, animationSpec = spring(dampingRatio = 0.62f, stiffness = 400f)) +
+    slideInVertically(animationSpec = spring(dampingRatio = 0.62f, stiffness = 400f)) { it / 10 }
+internal val AlarmCardExit = fadeOut(tween(260)) +
+    scaleOut(targetScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f))
+
 @Composable
 fun AlarmsScreen(
     alarms: List<Alarm>,
@@ -233,7 +245,6 @@ fun AlarmsScreen(
     modifier: Modifier = Modifier,
     widePane: Boolean = false,
     showLabels: Boolean = true,
-    scrollingHeader: (@Composable () -> Unit)? = null,
 ) {
     // Track how many cards are revealed during first-launch post-onboarding stagger
     var visibleCardsCount by remember(staggerEntranceToken) {
@@ -327,7 +338,7 @@ fun AlarmsScreen(
         if (removed.isNotEmpty()) {
             // Slightly longer than the visual exit so the final frame is not clipped by the list
             // mutation. The neighbouring cards then get their own spring placement animation.
-            kotlinx.coroutines.delay(360)
+            kotlinx.coroutines.delay(AlarmCardRemovalMillis.toLong())
             displayedAlarms = displayedAlarms.filter { it.id in sourceIds }
             exitingAlarmIds = exitingAlarmIds - removedIds
         }
@@ -362,14 +373,11 @@ fun AlarmsScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { isEmpty ->
                 if (isEmpty) {
-                    Column(Modifier.fillMaxSize()) {
-                        scrollingHeader?.invoke()
-                        EmptyAlarmState(
-                            onAddAlarm = { onAddAlarm?.invoke() },
-                            contentPadding = contentPadding,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    EmptyAlarmState(
+                        onAddAlarm = { onAddAlarm?.invoke() },
+                        contentPadding = contentPadding,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 } else {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
@@ -383,20 +391,20 @@ fun AlarmsScreen(
                     ) else Modifier.systemBarFalloffs(
                         enabled = hasOverflow,
                         topPopulated = { grid.canScrollBackward },
-                        bottomPopulated = { grid.canScrollForward },
+                        dockClearance = contentPadding.calculateBottomPadding(),
                     )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = grid,
                         modifier = Modifier.fillMaxSize().then(falloffs),
-                        contentPadding = contentPadding,
+                        contentPadding = if (widePane) contentPadding else PaddingValues(
+                            start = contentPadding.calculateStartPadding(direction),
+                            end = contentPadding.calculateEndPadding(direction),
+                            top = contentPadding.calculateTopPadding(),
+                            bottom = dockFalloffContentPadding(contentPadding.calculateBottomPadding()),
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (scrollingHeader != null) {
-                            item(key = "alarmSettings", span = { GridItemSpan(maxLineSpan) }) {
-                                scrollingHeader()
-                            }
-                        }
                         item(key = "nextAlarm", span = { GridItemSpan(maxLineSpan) }) {
                             NextAlarmCountdown(nextAlarm, showLabels = showLabels)
                         }
@@ -409,32 +417,10 @@ fun AlarmsScreen(
                             AnimatedVisibility(
                                 modifier = Modifier
                                     .padding(top = if (index < columns) 0.dp else 12.dp)
-                                    .animateItem(
-                                    placementSpec = spring(
-                                        stiffness = 380f,
-                                        dampingRatio = 0.68f,
-                                    ),
-                                ),
+                                    .animateItem(placementSpec = alarmCardPlacementSpring()),
                                 visible = isCardVisible,
-                                enter = fadeIn(tween(180)) +
-                                    scaleIn(
-                                        initialScale = 0.86f,
-                                        animationSpec = spring(
-                                            dampingRatio = 0.62f,
-                                            stiffness = 400f,
-                                        ),
-                                    ) +
-                                    slideInVertically(
-                                        animationSpec = spring(
-                                            dampingRatio = 0.62f,
-                                            stiffness = 400f,
-                                        ),
-                                    ) { it / 10 },
-                                exit = fadeOut(tween(260)) +
-                                    scaleOut(
-                                        targetScale = 0.90f,
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
-                                    ),
+                                enter = AlarmCardEnter,
+                                exit = AlarmCardExit,
                             ) {
                                 AlarmTile(
                                     alarm = alarm,

@@ -1,10 +1,27 @@
 package app.expressiveclock.ui.screens
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.style.TextAlign
+import app.expressiveclock.ui.responsive.persistentScrollEdges
+import app.expressiveclock.ui.sheets.AlarmEditorDragHandle
+import app.expressiveclock.ui.sheets.AlarmNameCard
+import app.expressiveclock.ui.sheets.AlarmSheetShape
+import app.expressiveclock.ui.sheets.DeleteAlarmCard
+import app.expressiveclock.ui.sheets.SheetHeaderButton
+import app.expressiveclock.ui.sheets.alarmEditorImeLift
+import app.expressiveclock.ui.sheets.alarmTickerViewportHeight
+import app.expressiveclock.ui.sheets.rememberAlarmKeyboardDismissal
 import app.expressiveclock.ui.progressiveFalloffs
 import app.expressiveclock.ui.systemBarFalloffs
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.material.icons.outlined.Tune
@@ -151,6 +168,7 @@ import androidx.compose.material.icons.outlined.Badge
 import app.expressiveclock.data.DefaultStartupPage
 import app.expressiveclock.data.SILENT
 import app.expressiveclock.data.formatPresetLabel
+import app.expressiveclock.data.MAX_TIMER_PRESET_SECONDS
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -173,6 +191,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -194,7 +213,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.expressiveclock.data.ClockSettings
-import app.expressiveclock.data.DEFAULT_TIMER_PRESETS
 import app.expressiveclock.data.formatTimerIncrement
 import app.expressiveclock.data.parseTimerIncrement
 import app.expressiveclock.data.DarkMode
@@ -439,7 +457,7 @@ fun SettingsScreen(
                 SettingsNavigateRow(
                     icon = Icons.Outlined.Timer,
                     title = "Timer presets",
-                    subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it) },
+                    subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it.seconds) },
                     onClick = { picker = SettingsPicker.PRESETS },
                 )
                 SettingsDivider()
@@ -462,6 +480,26 @@ fun SettingsScreen(
                     onCheckedChange = { value ->
                         onChange { it.copy(timers = it.timers.copy(vibrate = value)) }
                     },
+                )
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Outlined.Timer,
+                    title = "Keep screen awake",
+                    subtitle = "While viewing a running timer",
+                    checked = settings.timers.keepScreenAwake,
+                    onCheckedChange = { value ->
+                        onChange { it.copy(timers = it.timers.copy(keepScreenAwake = value)) }
+                    },
+                )
+            }
+
+            if (destination == SettingsPage.STOPWATCH) SettingsCard() {
+                SettingsSwitchRow(
+                    icon = Icons.Outlined.Timer,
+                    title = "Keep screen awake",
+                    subtitle = "While viewing a running stopwatch",
+                    checked = settings.keepStopwatchAwake,
+                    onCheckedChange = { value -> onChange { it.copy(keepStopwatchAwake = value) } },
                 )
             }
 
@@ -568,6 +606,10 @@ fun SettingsScreen(
                     subtitle = settings.world.hourFormat.label,
                     onClick = { picker = SettingsPicker.WORLD_FORMAT },
                 )
+            }
+
+            if (destination == SettingsPage.GENERAL) SettingsCard(title = "Backup and restore") {
+                BackupSettings()
             }
 
             if (destination == SettingsPage.ABOUT_SUPPORT) SettingsCard(title = "About") {
@@ -749,10 +791,7 @@ fun SettingsScreen(
             SettingsPicker.PRESETS -> TimerPresetsDialog(
                 presets = settings.timers.presets,
                 onDismiss = { picker = null },
-                onSave = { newPresets ->
-                    onChange { it.copy(timers = it.timers.copy(presets = newPresets)) }
-                    picker = null
-                },
+                onChange = { presets -> onChange { it.copy(timers = it.timers.copy(presets = presets)) } },
             )
             SettingsPicker.WORLD_FORMAT -> ChoicePickerDialog(
                 title = "Time format",
@@ -855,6 +894,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, private
     ALARMS("Alarms", "Time format, labels, volume & snooze", Icons.Outlined.Alarm),
     WORLD_CLOCK("World Clock", "Clock style & display preferences", Icons.Outlined.Public),
     TIMERS("Timers", "Sounds, presets, increments & vibration", Icons.Outlined.HourglassEmpty),
+    STOPWATCH("Stopwatch", "Display preferences", Icons.Outlined.Timer),
     GENERAL("General", "App name, startup page & permissions", Icons.Outlined.Tune),
     DYNAMIC_ISLAND("Dynamic Island", "Overlay preferences & Expressive Island"),
     ABOUT_SUPPORT("About & Support", "Updates, privacy, feedback & version", Icons.Outlined.Info);
@@ -862,7 +902,7 @@ private enum class SettingsPage(val title: String, val subtitle: String, private
     val icon: ImageVector get() = defaultIcon ?: DynamicIslandIcon
 
     companion object {
-        val clockPreferences = listOf(ALARMS, WORLD_CLOCK, TIMERS)
+        val clockPreferences = listOf(ALARMS, WORLD_CLOCK, TIMERS, STOPWATCH)
         val application = listOf(GENERAL, DYNAMIC_ISLAND, ABOUT_SUPPORT)
     }
 }
@@ -1430,7 +1470,7 @@ private fun SettingsCard(
 }
 
 @Composable
-private fun SettingsNavigateRow(
+internal fun SettingsNavigateRow(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
@@ -1567,7 +1607,7 @@ private fun SettingIcon(icon: ImageVector) {
 }
 
 @Composable
-private fun SettingsDivider() {
+internal fun SettingsDivider() {
     Box(
         Modifier
             .fillMaxWidth()
@@ -1839,83 +1879,6 @@ private fun minutesLabel(minutes: Int): String = when (minutes) {
 }
 
 @Composable
-fun TimerPresetsDialog(
-    presets: List<Int>,
-    onDismiss: () -> Unit,
-    onSave: (List<Int>) -> Unit,
-) {
-    var currentPresets by remember(presets) {
-        mutableStateOf(presets.take(4).let { if (it.size == 4) it else DEFAULT_TIMER_PRESETS })
-    }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-
-    AlertDialog(
-        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
-        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
-        onDismissRequest = onDismiss,
-        title = { Text("Timer presets") },
-        confirmButton = {
-            TextButton(onClick = { onSave(currentPresets) }) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                currentPresets.forEachIndexed { index, seconds ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable { editingIndex = index }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Preset ${index + 1}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                formatPresetLabel(seconds),
-                                style = MaterialTheme.typography.labelLargeEmphasized,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-    )
-
-    editingIndex?.let { index ->
-        SinglePresetEditDialog(
-            title = "Preset ${index + 1}",
-            initialSeconds = currentPresets[index],
-            onDismiss = { editingIndex = null },
-            onConfirm = { newSeconds ->
-                val updated = currentPresets.toMutableList()
-                updated[index] = newSeconds
-                currentPresets = updated
-                editingIndex = null
-            },
-        )
-    }
-}
-
-@Composable
 private fun TimerIncrementsDialog(
     inAppSeconds: Int,
     backgroundSeconds: Int,
@@ -1952,14 +1915,14 @@ private fun TimerIncrementsDialog(
                     DurationPickerControls(
                         minText = inAppMinutes, secText = inAppRemainder,
                         onMinutesChange = { inAppMinutes = it }, onSecondsChange = { inAppRemainder = it },
-                        selectedSeconds = inApp, increment = true,
+                        selectedSeconds = inApp,
                     )
                     HorizontalDivider()
                     IncrementSectionHeading(R.string.timer_increment_background, R.string.timer_increment_background_description)
                     DurationPickerControls(
                         minText = backgroundMinutes, secText = backgroundRemainder,
                         onMinutesChange = { backgroundMinutes = it }, onSecondsChange = { backgroundRemainder = it },
-                        selectedSeconds = background, increment = true,
+                        selectedSeconds = background,
                     )
                 }
             }
@@ -1977,32 +1940,126 @@ private fun IncrementSectionHeading(title: Int, subtitle: Int) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SinglePresetEditDialog(
+internal fun SinglePresetEditSheet(
     title: String,
     initialSeconds: Int,
     onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
+    initialName: String,
+    onDelete: (() -> Unit)? = null,
+    onConfirm: (Int, String) -> Unit,
 ) {
-    var minText by remember { mutableStateOf((initialSeconds / 60).toString()) }
-    var secText by remember { mutableStateOf((initialSeconds % 60).toString()) }
-    val total = (minText.toIntOrNull() ?: 0) * 60 + (secText.toIntOrNull() ?: 0)
+    var minutes by rememberSaveable { mutableStateOf((initialSeconds / 60).toString()) }
+    var seconds by rememberSaveable { mutableStateOf((initialSeconds % 60).toString()) }
+    var name by rememberSaveable { mutableStateOf(initialName) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val total = parsePresetDuration(minutes, seconds)
     val inputHandoff = rememberPresetInputHandoff()
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val wheelHeight = alarmTickerViewportHeight()
+    val scope = rememberCoroutineScope()
 
-    AlertDialog(
-        properties = DialogProperties(usePlatformDefaultWidth = !compactSettingsDialog()),
-        modifier = if (compactSettingsDialog()) Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth() else Modifier,
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        confirmButton = { TextButton(onClick = { onConfirm(total.coerceIn(1, 86399)) }) { Text("Set") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        text = {
-            InterceptPlatformTextInput(inputHandoff) {
-                DurationPickerControls(minText, secText, { minText = it }, { secText = it },
-                    selectedSeconds = total, increment = false)
+    ModalBottomSheet(
+        onDismissRequest = { if (!closing) onDismiss() },
+        sheetState = state,
+        modifier = Modifier.alarmEditorImeLift(),
+        shape = AlarmSheetShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
+        contentWindowInsets = { WindowInsets.navigationBars },
+        dragHandle = null,
+    ) {
+        val dismissKeyboard = rememberAlarmKeyboardDismissal()
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val close: (() -> Unit) -> Unit = { afterExit ->
+            if (!closing) {
+                closing = true
+                scope.launch {
+                    try {
+                        dismissKeyboard()
+                        state.hide()
+                        if (!state.isVisible) afterExit()
+                    } finally {
+                        closing = false
+                    }
+                }
             }
-        },
-    )
+        }
+        val cancel = { close(onDismiss) }
+        AlarmEditorDragHandle(state, cancel)
+        InterceptPlatformTextInput(inputHandoff) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp)
+                    .pointerInput(focus, keyboard) {
+                        detectTapGestures { focus.clearFocus(); keyboard?.hide() }
+                    },
+            ) {
+                val compact = compactSettingsDialog()
+                if (compact) {
+                    Text(
+                        title, Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    SheetHeaderButton("Cancel", primary = false, enabled = !closing, onClick = cancel)
+                    if (!compact) {
+                        Text(
+                            title, Modifier.weight(1f).padding(horizontal = 8.dp), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 2,
+                        )
+                    }
+                    SheetHeaderButton("Save", primary = true, enabled = total != null && !closing, icon = Icons.Rounded.Check,
+                        onClick = {
+                            if (total != null) {
+                                val savedName = name.trim()
+                                close { onConfirm(total, savedName) }
+                            }
+                        })
+                }
+                Column(
+                    Modifier.weight(1f, fill = false)
+                        .persistentScrollEdges(rememberScrollState(), MaterialTheme.colorScheme.surface)
+                        .padding(vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val frame = RoundedCornerShape(26.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(frame)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = .055f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .075f), frame)
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            TimerPresetDurationWheel("Minutes", minutes, { minutes = it }, MAX_TIMER_PRESET_SECONDS / 60, wheelHeight)
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            TimerPresetDurationWheel("Seconds", seconds, { seconds = it }, 59, wheelHeight)
+                        }
+                    }
+                    AlarmNameCard(name, { name = it.take(app.expressiveclock.core.MAX_TIMER_NAME_LENGTH) },
+                        clearDefault = false, fieldLabel = "Name (optional)")
+                    if (onDelete != null) {
+                        DeleteAlarmCard(onDelete = { confirmDelete = true }, label = "Delete Preset")
+                    }
+                }
+            }
+        }
+    }
+    if (confirmDelete && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete preset?") },
+            text = { Text(initialName.ifBlank { formatPresetLabel(initialSeconds) }) },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -2026,50 +2083,38 @@ private fun rememberPresetInputHandoff(): PlatformTextInputInterceptor {
 }
 
 @Composable
+private fun DurationPickerFields(
+    minText: String,
+    secText: String,
+    onMinutesChange: (String) -> Unit,
+    onSecondsChange: (String) -> Unit,
+    maxMinuteDigits: Int,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PresetNumberField(minText, onMinutesChange, "Minutes", maxMinuteDigits, Modifier.weight(1f))
+        PresetNumberField(secText, onSecondsChange, "Seconds", 2, Modifier.weight(1f),
+            isError = (secText.toIntOrNull() ?: 0) > 59)
+    }
+}
+
+@Composable
 private fun DurationPickerControls(
     minText: String,
     secText: String,
     onMinutesChange: (String) -> Unit,
     onSecondsChange: (String) -> Unit,
     selectedSeconds: Int?,
-    increment: Boolean,
 ) {
-    val quickOptions = remember(increment) {
-        if (increment) {
-            listOf(5, 10, 15, 30, 60, 120, 300).map { it to formatPresetLabel(it) }
-        } else listOf(
-            15 to "15s",
-            30 to "30s",
-            60 to "1 min",
-            120 to "2 min",
-            180 to "3 min",
-            300 to "5 min",
-            600 to "10 min",
-            900 to "15 min",
-            1200 to "20 min",
-            1800 to "30 min",
-            2700 to "45 min",
-            3600 to "1 hour",
-        )
-    }
+    val quickOptions = remember { listOf(5, 10, 15, 30, 60, 120, 300) }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PresetNumberField(minText, onMinutesChange, "Minutes", 3, Modifier.weight(1f))
-            PresetNumberField(secText, onSecondsChange, "Seconds", 2, Modifier.weight(1f),
-                isError = increment && (secText.toIntOrNull() ?: 0) > 59)
-        }
-
-        Text(
-            "Quick options",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
+        DurationPickerFields(minText, secText, onMinutesChange, onSecondsChange, maxMinuteDigits = 3)
+        Text("Quick options", style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.progressiveFalloffs(
             background = MaterialTheme.colorScheme.surfaceContainerHigh,
             startBand = 16.dp,
@@ -2081,14 +2126,13 @@ private fun DurationPickerControls(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 modifier = Modifier.fillMaxWidth().selectableGroup(),
             ) {
-                items(quickOptions) { (seconds, label) ->
+                items(quickOptions) { seconds ->
                     val isSelected = selectedSeconds == seconds
                     Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
+                        Modifier.clip(CircleShape)
                             .background(
                                 if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
                             )
                             .selectable(selected = isSelected) {
                                 onMinutesChange((seconds / 60).toString())
@@ -2096,12 +2140,9 @@ private fun DurationPickerControls(
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelMedium,
+                        Text(formatPresetLabel(seconds), style = MaterialTheme.typography.labelMedium,
                             color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
+                            else MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }

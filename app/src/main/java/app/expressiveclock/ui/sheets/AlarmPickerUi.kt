@@ -4,7 +4,11 @@ import androidx.compose.ui.graphics.compositeOver
 import app.expressiveclock.ui.responsive.persistentScrollEdges
 import app.expressiveclock.ui.progressiveFalloffs
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,6 +153,14 @@ private val CompactTickerViewportHeight = 120.dp
 private val TickerHighlightHeight = 58.dp
 private val TickerFrameShape = RoundedCornerShape(26.dp)
 
+@Composable
+internal fun alarmTickerViewportHeight(): Dp {
+    val configuration = LocalConfiguration.current
+    return if (configuration.smallestScreenWidthDp < 600 && configuration.screenHeightDp < 900)
+        CompactTickerViewportHeight else TickerViewportHeight
+}
+
+
 /** Shared Material-card presentation used by both the create and edit alarm sheets. */
 @Composable
 fun AlarmPickerSheetContent(
@@ -182,11 +194,8 @@ fun AlarmPickerSheetContent(
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    // Choose once from the full screen, not the changing IME viewport. Shorter
-    // phone wheels leave room for AM/PM and Name while the whole sheet glides.
-    val tickerViewportHeight = if (configuration.smallestScreenWidthDp < 600 &&
-        configuration.screenHeightDp < 900) CompactTickerViewportHeight else TickerViewportHeight
+    // Choose from the full screen, independent of the changing IME viewport.
+    val tickerViewportHeight = alarmTickerViewportHeight()
     val wallTime by app.expressiveclock.ui.rememberWallTicker()
     val dateDraft = app.expressiveclock.core.Alarm(0, java.time.LocalTime.of(
         if (is24Hour) hour else (hour % 12) + if (pm) 12 else 0, minute),
@@ -381,13 +390,20 @@ private object AlarmNameBringIntoViewSpec : BringIntoViewSpec {
 }
 
 @Composable
-private fun AlarmWheel(
+internal fun AlarmWheel(
     modifier: Modifier,
     viewportHeight: Dp,
     values: List<Int>,
     selected: Int,
     format: (Int) -> String,
     onSelected: (Int) -> Unit,
+    bounded: Boolean = false,
+    capHeight: Dp = 48.dp,
+    onEdit: (() -> Unit)? = null,
+    centerOverride: String? = null,
+    editor: (@Composable () -> Unit)? = null,
+    settleValue: Int? = null,
+    onSettled: () -> Unit = {},
 ) {
     if (values.isEmpty()) return
 
@@ -401,7 +417,7 @@ private fun AlarmWheel(
      * normal flings never reach an edge. Items are lightweight and LazyColumn only composes what is
      * visible, so this does not materially increase composition work.
      */
-    val cycleCount = 1001
+    val cycleCount = if (bounded) 1 else 1001
     val middleCycle = cycleCount / 2
     val selectedIndex = values.indexOf(selected).coerceAtLeast(0)
     val initialVirtualIndex = middleCycle * values.size + selectedIndex
@@ -409,7 +425,11 @@ private fun AlarmWheel(
     val state = rememberLazyListState(initialFirstVisibleItemIndex = initialVirtualIndex)
     val fling = rememberSnapFlingBehavior(state)
     val view = LocalView.current
+    val itemHeightPx = with(LocalDensity.current) { TickerItemHeight.roundToPx() }
     val isInitial = remember { mutableStateOf(true) }
+    val selectValue by androidx.compose.runtime.rememberUpdatedState(onSelected)
+    val settling by androidx.compose.runtime.rememberUpdatedState(settleValue != null)
+    val finishSettling by androidx.compose.runtime.rememberUpdatedState(onSettled)
 
     LaunchedEffect(state, values) {
         snapshotFlow {
@@ -425,7 +445,8 @@ private fun AlarmWheel(
             .collect { centeredIndex ->
                 centeredIndex ?: return@collect
                 val valueIndex = centeredIndex.floorMod(values.size)
-                values[valueIndex].let(onSelected)
+                if (settling) return@collect
+                if (!bounded || !isInitial.value) selectValue(values[valueIndex])
                 if (isInitial.value) {
                     isInitial.value = false
                 } else {
@@ -438,13 +459,36 @@ private fun AlarmWheel(
             }
     }
 
+    LaunchedEffect(settleValue) {
+        val index = settleValue?.let(values::indexOf) ?: return@LaunchedEffect
+        if (index < 0) return@LaunchedEffect
+        val current = state.firstVisibleItemIndex
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            state.scrollToItem(index)
+        } else {
+            // Bring distant entries close before animating the final few rows.
+            val nearby = current.coerceIn(index - 3, index + 3)
+            if (nearby != current) state.scrollToItem(nearby)
+            val rows = index - state.firstVisibleItemIndex
+            val distance = rows * itemHeightPx - state.firstVisibleItemScrollOffset
+            if (distance != 0) {
+                state.animateScrollBy(
+                    distance.toFloat(),
+                    tween(durationMillis = 400 + 80 * abs(rows), easing = FastOutSlowInEasing),
+                )
+                state.scrollToItem(index)
+            }
+        }
+        finishSettling()
+    }
+
     /*
      * If the selected value changes externally (for example when AM/PM is changed), gently move
      * the current wheel to the nearest occurrence of that value rather than jumping hundreds of
      * rows. During an active fling the wheel itself is the source of truth, so we leave it alone.
      */
     LaunchedEffect(selected) {
-        if (state.isScrollInProgress) return@LaunchedEffect
+        if (bounded || state.isScrollInProgress) return@LaunchedEffect
 
         val centeredIndex = state.layoutInfo.visibleItemsInfo
             .minByOrNull { item ->
@@ -486,11 +530,23 @@ private fun AlarmWheel(
         LazyColumn(
             state = state,
             flingBehavior = fling,
+            userScrollEnabled = editor == null && settleValue == null,
+            overscrollEffect = if (bounded) null else androidx.compose.foundation.rememberOverscrollEffect(),
             contentPadding = PaddingValues(
                 vertical = (viewportHeight - TickerItemHeight) / 2,
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp),
-            modifier = Modifier.fillMaxSize().progressiveFalloffs(
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                if (settleValue == null && editor == null) {
+                    drawContent()
+                } else {
+                    val halfHighlight = TickerHighlightHeight.toPx() / 2
+                    clipRect(
+                        top = center.y - halfHighlight, bottom = center.y + halfHighlight,
+                        clipOp = androidx.compose.ui.graphics.ClipOp.Difference,
+                    ) { this@drawWithContent.drawContent() }
+                }
+            }.progressiveFalloffs(
                 background = MaterialTheme.colorScheme.primary.copy(alpha = .055f)
                     .compositeOver(MaterialTheme.colorScheme.surface),
                 startBand = 46.dp,
@@ -502,17 +558,20 @@ private fun AlarmWheel(
                 key = { it },
             ) { virtualIndex ->
                 val value = values[virtualIndex.floorMod(values.size)]
-                val centered = virtualIndex == state.firstVisibleItemIndex
+                val centered = if (bounded) value == selected else virtualIndex == state.firstVisibleItemIndex
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(TickerItemHeight),
+                        .height(TickerItemHeight)
+                        .then(if (centered && onEdit != null && editor == null) {
+                            Modifier.clickable(onClickLabel = "Enter value", onClick = onEdit)
+                        } else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Numerals(
-                        text = format(value),
-                        capHeight = 48.dp,
+                    if (value != settleValue) Numerals(
+                        text = if (centered) centerOverride ?: format(value) else format(value),
+                        capHeight = capHeight,
                         color = if (centered) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -528,6 +587,19 @@ private fun AlarmWheel(
             }
         }
 
+        if (editor != null || settleValue != null) {
+            Box(
+                Modifier.fillMaxWidth(.82f).height(TickerHighlightHeight).clip(RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (editor != null) editor()
+                else if (settleValue != null) Numerals(
+                    text = format(settleValue), capHeight = capHeight,
+                    color = MaterialTheme.colorScheme.primary, width = ClockFace.CONDENSED,
+                    weight = ClockFace.WEIGHT_ON, tracking = ClockFace.CONDENSED_TRACKING,
+                )
+            }
+        }
     }
 }
 
@@ -591,7 +663,12 @@ private fun MeridiemTextButton(text: String, selected: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun AlarmNameCard(label: String, onLabelChange: (String) -> Unit, clearDefault: Boolean) {
+internal fun AlarmNameCard(
+    label: String,
+    onLabelChange: (String) -> Unit,
+    clearDefault: Boolean,
+    fieldLabel: String = "Name",
+) {
     var defaultUntouched by remember { mutableStateOf(clearDefault && label == "Alarm") }
 
     Box(
@@ -620,7 +697,7 @@ private fun AlarmNameCard(label: String, onLabelChange: (String) -> Unit, clearD
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Name",
+                    fieldLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -724,7 +801,7 @@ private fun OptionIconBubble(icon: androidx.compose.ui.graphics.vector.ImageVect
 }
 
 @Composable
-private fun DeleteAlarmCard(onDelete: () -> Unit) {
+internal fun DeleteAlarmCard(onDelete: () -> Unit, label: String = "Delete Alarm") {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -735,9 +812,9 @@ private fun DeleteAlarmCard(onDelete: () -> Unit) {
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Delete, contentDescription = "Delete alarm", tint = MaterialTheme.colorScheme.onErrorContainer)
+        Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
         Spacer(Modifier.width(12.dp))
-        Text("Delete Alarm", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onErrorContainer)
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onErrorContainer)
     }
 }
 

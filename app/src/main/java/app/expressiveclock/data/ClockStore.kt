@@ -196,10 +196,60 @@ class ClockStore(private val context: Context) {
         context.unlockedPrefs().edit { p -> p.writeSettings(block(p.toSettings())) }
     }
 
+    internal val portableWidgetStyles: Flow<List<WidgetConfig>> = preferences.map { snapshot ->
+        snapshot[KEY_WIDGET_STYLES]?.let(::parseWidgetStyles).orEmpty()
+    }
+
+    internal suspend fun backupSnapshot(): ClockBackup {
+        val snapshot = preferences.first()
+        val widgetStyles = snapshot.asMap().entries
+            .filter { it.key.name.startsWith(WIDGET_PREFIX) }
+            .mapNotNull { (it.value as? String)?.let(::parseWidgetConfig) }
+        return ClockBackup(
+            snapshot.toSettings(),
+            snapshot[KEY_ALARMS]?.let(::parseAlarms) ?: SEED_ALARMS,
+            snapshot[KEY_CITIES]?.let(::parseCities) ?: SEED_CITIES,
+            (snapshot[KEY_WIDGET_STYLES]?.let(::parseWidgetStyles).orEmpty() + widgetStyles).distinct(),
+        )
+    }
+
+    internal suspend fun restoreBackup(backup: ClockBackup) =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            var previous = emptyList<Alarm>()
+            var restored = emptyList<Alarm>()
+            val prepared = backup.forRestore(java.time.ZonedDateTime.now(), context::canReadBackupSound)
+            context.unlockedPrefs().edit { prefs ->
+                previous = prefs[KEY_ALARMS]?.let(::parseAlarms) ?: SEED_ALARMS
+                val existingSettings = prefs.toSettings()
+                var nextId = prefs[KEY_NEXT_ID] ?: 100L
+                restored = prepared.alarms.map { it.copy(id = nextId++) }
+                prefs[KEY_NEXT_ID] = nextId
+                prefs.writeSettings(prepared.settings.copy(
+                    hasCompletedInitialSetup = existingSettings.hasCompletedInitialSetup,
+                ))
+                prefs[KEY_ALARMS] = encodeAlarms(restored)
+                prefs[KEY_CITIES] = encodeCities(prepared.cities)
+                prefs[KEY_WIDGET_STYLES] = JSONArray().apply {
+                    prepared.widgetStyles.distinct().forEach { put(JSONObject(encodeWidgetConfig(it))) }
+                }.toString()
+            }
+            previous.forEach { app.expressiveclock.alarm.AlarmScheduler.cancel(context, it.id) }
+            app.expressiveclock.alarm.AlarmScheduler.scheduleAll(context, restored)
+            app.expressiveclock.alarm.TimerScheduler.refreshIncrementLabel(context, this@ClockStore)
+            app.expressiveclock.widget.ClockWidgetProvider.refreshAll(context)
+            app.expressiveclock.widget.DigitalClockWidgetProvider.refreshAll(context)
+        }
+
+    private fun parseWidgetStyles(text: String): List<WidgetConfig> = runCatching {
+        val rows = JSONArray(text)
+        List(rows.length()) { parseWidgetConfig(rows.getJSONObject(it).toString()) }
+    }.getOrDefault(emptyList())
+
     private companion object {
         const val WIDGET_PREFIX = "widget:"
         fun widgetKey(id: Int) = stringPreferencesKey("$WIDGET_PREFIX$id")
 
+        val KEY_WIDGET_STYLES = stringPreferencesKey("portableWidgetStyles")
         val KEY_ALARMS = stringPreferencesKey("alarms")
         val KEY_CITIES = stringPreferencesKey("cities")
         val KEY_TIMER = stringPreferencesKey("timer")
@@ -249,6 +299,29 @@ private fun Preferences.backgroundTimerIncrementSeconds(): Int =
     this[backgroundTimerIncrementKey]?.takeIf { it in TIMER_INCREMENT_RANGE }
         ?: DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS
 
+internal val timerPresetIdsKey = stringPreferencesKey("timerPresetIds")
+
+internal fun readTimerPresets(seconds: String?, names: String?, ids: String? = null): List<TimerPreset> {
+    val durations = when {
+        seconds == null -> DEFAULT_TIMER_PRESETS.map { it.seconds }
+        seconds.isEmpty() -> return emptyList()
+        else -> seconds.split(",").map { value ->
+            value.toIntOrNull()?.takeIf { it in 1..MAX_TIMER_PRESET_SECONDS } ?: return DEFAULT_TIMER_PRESETS
+        }
+    }
+    val labels = names?.let { runCatching { JSONArray(it) }.getOrNull() }
+    val storedIds = ids?.let { runCatching { JSONArray(it) }.getOrNull() }
+    val stableIds = storedIds?.takeIf { it.length() == durations.size }?.let { values ->
+        durations.indices.map { values.optString(it) }.takeIf { keys ->
+            keys.distinct().size == durations.size && keys.all { it.isNotBlank() && it.length <= 64 }
+        }
+    }
+    return durations.mapIndexed { index, duration ->
+        val label = labels?.optString(index).orEmpty().trim().take(app.expressiveclock.core.MAX_TIMER_NAME_LENGTH)
+        TimerPreset(duration, label, stableIds?.get(index) ?: legacyTimerPresetId(index))
+    }
+}
+
 internal fun Preferences.toSettings() = ClockSettings(
     alarms = AlarmSettings(
         volumeRamp = enumOr(this[stringPreferencesKey("alarmVolumeRamp")], AlarmVolumeRamp.OFF),
@@ -269,16 +342,15 @@ internal fun Preferences.toSettings() = ClockSettings(
         showSeconds = this[booleanPreferencesKey("showSeconds")] ?: false,
         hourFormat = enumOr(this[stringPreferencesKey("hourFormat")], HourFormat.SYSTEM),
     ),
+    keepStopwatchAwake = this[booleanPreferencesKey("keepStopwatchAwake")] ?: false,
     timers = TimerSettings(
+        keepScreenAwake = this[booleanPreferencesKey("keepTimerAwake")] ?: false,
         incrementSeconds = timerIncrementSeconds(),
         backgroundIncrementSeconds = backgroundTimerIncrementSeconds(),
         soundUri = this[stringPreferencesKey("timerSound")],
         vibrate = this[booleanPreferencesKey("timerVibrate")] ?: true,
-        presets = this[stringPreferencesKey("timerPresetSeconds")]
-            ?.split(",")
-            ?.mapNotNull { it.toIntOrNull() }
-            ?.takeIf { it.size == 4 }
-            ?: DEFAULT_TIMER_PRESETS,
+        presets = readTimerPresets(this[stringPreferencesKey("timerPresetSeconds")],
+            this[stringPreferencesKey("timerPresetNames")], this[timerPresetIdsKey]),
     ),
     theme = ThemeSettings(
         dynamicColor = this[booleanPreferencesKey("dynamicColor")] ?: true,
@@ -324,11 +396,15 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.writeSetting
         ?.let { this[stringPreferencesKey("timerSound")] = it }
         ?: remove(stringPreferencesKey("timerSound"))
     this[booleanPreferencesKey("timerVibrate")] = s.timers.vibrate
+    this[booleanPreferencesKey("keepTimerAwake")] = s.timers.keepScreenAwake
+    this[booleanPreferencesKey("keepStopwatchAwake")] = s.keepStopwatchAwake
     this[timerIncrementKey] = s.timers.incrementSeconds
     this[backgroundTimerIncrementKey] = s.timers.backgroundIncrementSeconds
     this[intPreferencesKey("timerPresetSchema")] = TIMER_PRESET_SCHEMA_VERSION
     this[booleanPreferencesKey("timerPresetCustom")] = true
-    this[stringPreferencesKey("timerPresetSeconds")] = s.timers.presets.joinToString(",")
+    this[stringPreferencesKey("timerPresetSeconds")] = s.timers.presets.joinToString(",") { it.seconds.toString() }
+    this[stringPreferencesKey("timerPresetNames")] = JSONArray(s.timers.presets.map { it.name }).toString()
+    this[timerPresetIdsKey] = JSONArray(s.timers.presets.map { it.id }).toString()
     this[booleanPreferencesKey("dynamicColor")] = s.theme.dynamicColor
     this[stringPreferencesKey("palette")] = s.theme.palette.name
     this[stringPreferencesKey("darkMode")] = s.theme.darkMode.name
@@ -405,9 +481,12 @@ internal fun parseAlarms(s: String): List<Alarm> = runCatching {
 
 /* ── Widget config ⇄ JSON ───────────────────────────────────────────────────────────────── */
 
-private fun encodeWidgetConfig(c: WidgetConfig) = JSONObject()
+internal fun encodeWidgetConfig(c: WidgetConfig) = JSONObject()
     .put("v", 1)
     .put("type", c.type.name)
+    .put("backgroundOpacity", c.backgroundOpacity)
+    .put("worldZone", c.worldZone)
+    .put("worldCity", c.worldCity)
     .put("digitalLayout", c.digitalLayout.name)
     .put("digitalFont", c.digitalFont.name)
     .put("digitalWeight", c.digitalWeight.name)
@@ -456,10 +535,14 @@ private fun encodeWidgetConfig(c: WidgetConfig) = JSONObject()
  * newer build, or a truncated write, must come back as a plain working circle, because the
  * alternative is a widget the user can neither see nor repair.
  */
-private fun parseWidgetConfig(s: String): WidgetConfig = runCatching {
+internal fun parseWidgetConfig(s: String): WidgetConfig = runCatching {
     val o = JSONObject(s)
     WidgetConfig(
         type = enumOr(o.optString("type"), WidgetType.ANALOG),
+        backgroundOpacity = o.optInt("backgroundOpacity", 100).coerceIn(0, 100),
+        worldZone = o.optString("worldZone").takeIf { it.isNotBlank() }
+            ?.let { runCatching { ZoneId.of(it).id }.getOrNull() },
+        worldCity = o.optString("worldCity").takeIf { it.isNotBlank() },
         digitalLayout = enumOr(o.optString("digitalLayout"), DigitalLayout.STACKED).let {
             if (it == DigitalLayout.TIME_ONLY) DigitalLayout.HORIZONTAL else it
         },
@@ -533,16 +616,17 @@ internal fun parseCities(s: String): List<WorldCity> = runCatching {
     }
 }.getOrDefault(emptyList())
 
-private fun encodeTimer(t: ClockTimer) = JSONObject()
+internal fun encodeTimer(t: ClockTimer) = JSONObject()
     .put("id", t.id)
     .put("label", t.label)
     .put("total", t.total.toMillis())
+    .put("original", t.originalDuration.toMillis())
     .put("state", t.state.name)
     .put("deadline", t.deadlineElapsedMillis)
     .put("paused", t.pausedRemaining.toMillis())
     .toString()
 
-private fun parseTimer(s: String): ClockTimer? = runCatching {
+internal fun parseTimer(s: String): ClockTimer? = runCatching {
     val o = JSONObject(s)
     ClockTimer(
         id = o.getLong("id"),
@@ -551,6 +635,7 @@ private fun parseTimer(s: String): ClockTimer? = runCatching {
         state = enumOr(o.getString("state"), TimerState.IDLE),
         deadlineElapsedMillis = o.getLong("deadline"),
         pausedRemaining = Duration.ofMillis(o.getLong("paused")),
+        originalDuration = Duration.ofMillis(o.optLong("original", o.getLong("total"))),
     )
 }.getOrNull()
 

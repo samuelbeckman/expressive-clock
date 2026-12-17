@@ -1,5 +1,7 @@
 package app.expressiveclock.ui.screens
 
+import androidx.compose.foundation.background
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -184,17 +186,23 @@ fun WidePill(
     contentPaddingH: Dp = if (compact) 10.dp else 24.dp,
     contentAlpha: Float = 1f,
     glow: Boolean = true,
+    enabled: Boolean = true,
+    backdrop: Color = Color.Transparent,
+    disabledAlpha: Float = .38f,
 ) {
     Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .height(height)
             .luminousElasticClickable(
+                enabled = enabled,
                 shape = CircleShape,
                 maxStretchPercent = 0.09f,
                 maxTranslateDp = 2.4.dp,
                 onClick = onClick,
             )
+            .then(if (backdrop != Color.Transparent) Modifier.background(backdrop, CircleShape) else Modifier)
+            .graphicsLayer { alpha = if (enabled) 1f else disabledAlpha }
             .clip(CircleShape)
             .glass(
                 CircleShape,

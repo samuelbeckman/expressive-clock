@@ -170,7 +170,7 @@ fun AppSettingsSheet(
             )
             NavigateRow(
                 title = "Timer presets",
-                subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it) },
+                subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it.seconds) },
                 onClick = { showPresetsDialog = true },
             )
             SwitchRow(
@@ -183,10 +183,7 @@ fun AppSettingsSheet(
                 app.expressiveclock.ui.screens.TimerPresetsDialog(
                     presets = settings.timers.presets,
                     onDismiss = { showPresetsDialog = false },
-                    onSave = { newPresets ->
-                        onChange { it.copy(timers = it.timers.copy(presets = newPresets)) }
-                        showPresetsDialog = false
-                    },
+                    onChange = { presets -> onChange { it.copy(timers = it.timers.copy(presets = presets)) } },
                 )
             }
 
@@ -650,7 +647,7 @@ fun TimerSettingsSheet(
             )
             NavigateRow(
                 title = "Timer presets",
-                subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it) },
+                subtitle = settings.timers.presets.joinToString(", ") { formatPresetLabel(it.seconds) },
                 onClick = { showPresetsDialog = true },
             )
             SwitchRow(
@@ -665,10 +662,7 @@ fun TimerSettingsSheet(
         app.expressiveclock.ui.screens.TimerPresetsDialog(
             presets = settings.timers.presets,
             onDismiss = { showPresetsDialog = false },
-            onSave = { newPresets ->
-                onChange { it.copy(timers = it.timers.copy(presets = newPresets)) }
-                showPresetsDialog = false
-            },
+            onChange = { presets -> onChange { it.copy(timers = it.timers.copy(presets = presets)) } },
         )
     }
 }

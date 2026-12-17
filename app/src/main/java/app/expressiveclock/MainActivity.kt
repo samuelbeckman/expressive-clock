@@ -32,7 +32,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isClockResumed = true
         applyClockOrientationPolicy()
+    }
+
+    override fun onPause() {
+        isClockResumed = false
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,8 +48,10 @@ class MainActivity : ComponentActivity() {
         applyClockOrientationPolicy()
         startTab = intent?.getStringExtra(Notifications.EXTRA_TAB)
         navigationRequestId = savedInstanceState?.getLong("navigationRequestId") ?: 0L
+        val coldStart = !hasOpenedClock && savedInstanceState == null
+        hasOpenedClock = true
         // ClockTheme applies system-bar icon contrast once the effective theme is known.
-        setContent { ClockApp(startTab = startTab, startRequestId = navigationRequestId) }
+        setContent { ClockApp(startTab = startTab, startRequestId = navigationRequestId, coldStart = coldStart) }
     }
 
     override fun onPostResume() {
@@ -55,12 +63,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         setIntent(intent)
-        startTab = intent.getStringExtra(Notifications.EXTRA_TAB)
+        // The launcher can bring the existing task forward without asking it to navigate.
+        startTab = intent.getStringExtra(Notifications.EXTRA_TAB) ?: return
         navigationRequestId++
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong("navigationRequestId", navigationRequestId)
+    }
+
+    companion object {
+        // Activity creation also happens in a running process after its previous task closed.
+        private var hasOpenedClock = false
+        internal var isClockResumed = false
+            private set
     }
 }

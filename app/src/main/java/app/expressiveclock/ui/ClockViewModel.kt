@@ -136,11 +136,17 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSettings(block: (ClockSettings) -> ClockSettings) {
         viewModelScope.launch {
             var backgroundIncrementChanged = false
+            var worldFormatChanged = false
             store.update { current ->
                 val updated = block(current)
                 backgroundIncrementChanged =
                     current.timers.backgroundIncrementSeconds != updated.timers.backgroundIncrementSeconds
+                worldFormatChanged = current.world.hourFormat != updated.world.hourFormat
                 updated
+            }
+            if (worldFormatChanged) {
+                app.expressiveclock.widget.ClockWidgetProvider.refreshAll(ctx)
+                app.expressiveclock.widget.DigitalClockWidgetProvider.refreshAll(ctx)
             }
             if (backgroundIncrementChanged) TimerScheduler.refreshIncrementLabel(ctx, store)
         }
@@ -222,6 +228,14 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun reorderCities(order: List<String>) = viewModelScope.launch {
+        store.updateCities { current ->
+            val byId = current.associateBy { it.id }
+            val ids = order.toSet()
+            order.distinct().mapNotNull(byId::get) + current.filterNot { it.id in ids }
+        }
+    }
+
     fun removeCities(ids: Set<String>) = viewModelScope.launch {
         store.updateCities { current -> current.filterNot { it.id in ids } }
     }
@@ -258,49 +272,51 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
         timerDigits = ""
     }
 
-    /** Select one of the quick timer presets shown beneath the keypad and start it immediately. */
-    fun setTimerPreset(totalSeconds: Int, label: String = "Timer") {
-        if (totalSeconds <= 0) {
-            timerDigits = ""
-            return
-        }
-        val total = totalSeconds.coerceAtMost(99 * 3600 + 59 * 60 + 59)
-        val hours = total / 3600
-        val minutes = (total % 3600) / 60
-        val seconds = total % 60
-        timerDigits = "%02d%02d%02d".format(hours, minutes, seconds).trimStart('0')
-        startTimer(label)
-    }
+    fun startTimerPreset(preset: app.expressiveclock.data.TimerPreset) =
+        startTimer(Duration.ofSeconds(preset.seconds.toLong()), preset.name)
 
     /** The winder. Sets whole minutes, which is what a spring-wound dial can actually express. */
     fun windToMinutes(minutes: Int) {
         timerDigits = if (minutes <= 0) "" else "%d%02d00".format(minutes / 60, minutes % 60).trimStart('0')
     }
 
-    fun startTimer(label: String = "Timer") = viewModelScope.launch {
-        val total = draftDuration
-        if (total.isZero) return@launch
-        val t = ClockTimer(
-            id = store.nextId(),
-            label = label,
-            total = total,
-            state = TimerState.RUNNING,
-            deadlineElapsedMillis = SystemClock.elapsedRealtime() + total.toMillis(),
-        )
-        timerDigits = ""
-        TimerScheduler.start(ctx, store, t)
+    fun startTimer() = startTimer(draftDuration, "")
+
+    private var timerStartJob: kotlinx.coroutines.Job? = null
+
+    private fun startTimer(total: Duration, name: String) {
+        if (total.isZero || timerStartJob?.isActive == true) return
+        val label = app.expressiveclock.core.normalizedTimerName(name)
+        val deadline = SystemClock.elapsedRealtime() + total.toMillis()
+        timerStartJob = viewModelScope.launch {
+            val newTimer = ClockTimer(
+                id = store.nextId(),
+                label = label,
+                total = total,
+                state = TimerState.RUNNING,
+                deadlineElapsedMillis = deadline,
+            )
+            TimerScheduler.start(ctx, store, newTimer)
+            // Clear the keypad after the session is available to the UI.
+            resetTimerDraft()
+        }
     }
 
     fun pauseOrResumeTimer() = viewModelScope.launch {
         TimerScheduler.toggle(ctx, store)
     }
 
+    internal fun expireTimer(id: Long) = viewModelScope.launch {
+        TimerScheduler.expire(ctx, store, expectedId = id)
+    }
+
     fun extendTimer() = viewModelScope.launch {
         TimerScheduler.addIncrement(ctx, store, background = false)
     }
 
-    fun cancelTimer() = viewModelScope.launch {
-        TimerScheduler.cancel(ctx, store)
+    fun cancelTimer() {
+        resetTimerDraft()
+        viewModelScope.launch { TimerScheduler.cancel(ctx, store) }
     }
 
     /* ── Stopwatch ──────────────────────────────────────────────────────────────────────────── */

@@ -11,12 +11,12 @@ internal fun normalizeCitySearch(value: String): String = Normalizer.normalize(v
     .replace(combiningMarks, "").lowercase(Locale.ROOT).trim()
 
 internal data class CatalogueCity(val location: WorldCity, val countryCode: String, val names: Set<String>) {
-    val normalizedNames = normalizeCitySearch(names.joinToString("\n")).split('\n').toSet()
+    private val normalizedNames = "\n" + normalizeCitySearch(names.joinToString("\n")) + "\n"
     val normalizedCity = normalizeCitySearch(location.city)
-    val searchText = normalizedNames.joinToString("\n") + "\n" +
-        normalizeCitySearch("${location.region}\n$countryCode\n${location.zone.id}")
+    private val searchLocation = normalizeCitySearch("${location.region}\n$countryCode\n${location.zone.id}")
 
-    fun matches(tokens: List<String>): Boolean = tokens.all { it in searchText }
+    fun matches(tokens: List<String>): Boolean = tokens.all { it in normalizedNames || it in searchLocation }
+    fun matchesName(query: String): Boolean = "\n$query\n" in normalizedNames
 }
 
 /** Population-ordered GeoNames records. Parse failures are surfaced, never silently lost. */
@@ -37,13 +37,17 @@ internal fun searchCityCatalogue(all: List<CatalogueCity>, existing: List<WorldC
     val tokens = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val matches = all.asSequence().filter { entry -> entry.matches(tokens) }
         .filterNot { entry -> existing.any { it.sameLocation(entry.location) } }
-    if (q.isEmpty()) return matches.sortedBy {
-        suggestedCityIds.indexOf(it.location.id).let { rank -> if (rank < 0) Int.MAX_VALUE else rank }
-    }.take(6).map { it.location }.toList()
+    if (q.isEmpty()) {
+        val popular = suggestedCityIds.asSequence()
+            .mapNotNull { id -> all.firstOrNull { it.location.id == id } }
+            .filterNot { entry -> existing.any { it.sameLocation(entry.location) } }
+        val remaining = matches.filterNot { it.location.id in suggestedCityIds }
+        return (popular + remaining).take(6).map { it.location }.toList()
+    }
     // Exact names take precedence over aliases containing the query and country-wide matches.
     return matches.sortedBy { entry ->
         when {
-            q in entry.normalizedNames -> 0
+            entry.matchesName(q) -> 0
             entry.normalizedCity.startsWith(q) -> 1
             else -> 2
         }

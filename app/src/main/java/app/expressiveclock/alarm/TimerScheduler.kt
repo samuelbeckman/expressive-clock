@@ -28,7 +28,9 @@ object TimerScheduler {
 
     internal suspend fun start(context: Context, store: ClockStore, timer: ClockTimer) {
         changes.withLock {
+            val previous = store.timerNow()
             AlarmService.finishTimer()
+            previous?.let { Notifications.hideTimerCompletion(context, it.id) }
             store.putTimer(timer)
             sync(context, timer)
         }
@@ -61,8 +63,10 @@ object TimerScheduler {
 
     internal suspend fun cancel(context: Context, store: ClockStore, expectedId: Long = -1L) {
         changes.withLock {
-            if (expectedId != -1L && store.timerNow()?.id != expectedId) return
+            val timer = store.timerNow()
+            if (expectedId != -1L && timer?.id != expectedId) return
             AlarmService.finishTimer()
+            timer?.let { Notifications.hideTimerCompletion(context, it.id) }
             store.putTimer(null)
             sync(context, null)
         }
@@ -82,19 +86,45 @@ object TimerScheduler {
         }
     }
 
-    internal suspend fun expire(context: Context, store: ClockStore) {
+    internal suspend fun complete(context: Context, store: ClockStore, id: Long, action: String) {
+        changes.withLock {
+            val timer = store.timerNow()?.takeIf { it.id == id && it.state == TimerState.FINISHED } ?: return
+            val duration = when (action) {
+                ClockActionReceiver.ACTION_TIMER_RESTART -> timer.originalDuration
+                ClockActionReceiver.ACTION_TIMER_EXTEND_FINISHED ->
+                    java.time.Duration.ofSeconds(store.settingsNow().timers.backgroundIncrementSeconds.toLong())
+                else -> null
+            }
+            val next = duration?.let {
+                ClockTimer(store.nextId(), timer.label, it, TimerState.RUNNING,
+                    SystemClock.elapsedRealtime() + it.toMillis(), originalDuration = timer.originalDuration)
+            }
+            AlarmService.finishTimer()
+            Notifications.hideTimerCompletion(context, id)
+            store.putTimer(next)
+            sync(context, next)
+        }
+    }
+
+    internal suspend fun expire(context: Context, store: ClockStore, expectedId: Long? = null) {
         changes.withLock {
             val timer = store.timerNow() ?: return
-            if (timer.state != TimerState.RUNNING) return
+            if (timer.state != TimerState.RUNNING || expectedId != null && timer.id != expectedId) return
             if (!timer.remaining(SystemClock.elapsedRealtime()).isZero) {
-                sync(context, timer)
+                if (expectedId == null) sync(context, timer)
                 return
             }
             store.putTimer(timer.copy(state = TimerState.FINISHED))
             Notifications.hideTimer(context)
-            androidx.core.content.ContextCompat.startForegroundService(
-                context, Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_START_TIMER),
-            )
+            try {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    context, Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_START_TIMER)
+                        .putExtra(AlarmReceiver.EXTRA_ID, timer.id),
+                )
+            } catch (error: IllegalStateException) {
+                android.util.Log.w("TimerScheduler", "Android blocked the timer ringer", error)
+                Notifications.showTimerCompletionFallback(context, timer, store.settingsNow().timers.backgroundIncrementSeconds)
+            }
         }
     }
 

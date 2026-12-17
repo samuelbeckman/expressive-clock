@@ -1,12 +1,15 @@
 package app.expressiveclock.ui.screens
 
 import app.expressiveclock.ui.responsive.persistentScrollEdges
+import app.expressiveclock.ui.responsive.timerDockBottomPadding
+import app.expressiveclock.ui.responsive.ScrollBodyNaturalHeight
+import app.expressiveclock.ui.responsive.ScrollBodyBottomClearance
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -18,11 +21,14 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +38,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -47,6 +55,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Add
@@ -58,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,12 +90,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -95,21 +100,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.util.lerp
 import app.expressiveclock.core.ClockTimer
 import app.expressiveclock.core.TimerState
 import app.expressiveclock.data.DEFAULT_TIMER_PRESETS
+import app.expressiveclock.data.TimerPreset
 import app.expressiveclock.data.formatTimerIncrement
 import app.expressiveclock.ui.timerReadoutGeometry
 import app.expressiveclock.ui.featheredVerticalViewport
-import app.expressiveclock.data.formatPresetLabel
 import app.expressiveclock.ui.glass
 import app.expressiveclock.ui.elasticClickable
 import app.expressiveclock.ui.luminousElasticClickable
 import app.expressiveclock.ui.responsive.LocalAppWindowSizeInfo
 import app.expressiveclock.ui.responsive.TwoPaneLayout
 import app.expressiveclock.ui.responsive.ScrollPane
-import androidx.compose.ui.text.rememberTextMeasurer
 import app.expressiveclock.ui.theme.ClockFace
 import app.expressiveclock.ui.theme.Numerals
 import kotlinx.coroutines.delay
@@ -123,19 +126,22 @@ fun TimersScreen(
     timer: ClockTimer?,
     draft: Duration,
     nowElapsedMillis: Long,
-    presets: List<Int> = DEFAULT_TIMER_PRESETS,
+    presets: List<TimerPreset> = DEFAULT_TIMER_PRESETS,
     incrementSeconds: Int,
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
     onResetDraft: () -> Unit,
-    onPreset: (Int) -> Unit,
-    onEditPreset: (Int, Int) -> Unit,
+    onPreset: (TimerPreset) -> Unit,
+    onPresetsChanged: ((List<TimerPreset>) -> List<TimerPreset>) -> Unit,
     onStart: () -> Unit,
     onPauseResume: () -> Unit,
     onExtend: () -> Unit,
     onCancel: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    pageVisible: Boolean = true,
+    revealPresetId: String? = null,
+    onPresetRevealed: (String) -> Unit = {},
 ) {
     val incrementLabel = formatTimerIncrement(incrementSeconds)
     val active = timer != null
@@ -157,6 +163,49 @@ fun TimersScreen(
     }
     val windowSizeInfo = LocalAppWindowSizeInfo.current
     val bodyScroll = rememberScrollState()
+    val (dialOffsetPx, entryOffsetPx) = with(LocalDensity.current) {
+        TimerDialGlide.roundToPx() to 12.dp.roundToPx()
+    }
+    // Keep the outgoing dial available until AnimatedContent has finished drawing it.
+    var lastTimer by remember { mutableStateOf(timer) }
+    var entryDraft by remember { mutableStateOf(draft) }
+    SideEffect {
+        if (timer != null) lastTimer = timer
+        else entryDraft = draft
+    }
+    val displayedDraft = if (active) entryDraft else draft
+    val manualDuration = !active && !draft.isZero
+    val extraPresetRows = extraPresetRowCount(presets.size)
+    val canExpandPresets = !active && extraPresetRows > 0
+    var expandedByUser by remember { mutableStateOf(false) }
+    LaunchedEffect(active, pageVisible) { expandedByUser = false }
+    LaunchedEffect(canExpandPresets) {
+        if (!canExpandPresets) expandedByUser = false
+    }
+    LaunchedEffect(revealPresetId, presets, pageVisible, canExpandPresets) {
+        if (pageVisible && canExpandPresets && presets.indexOfFirst { it.id == revealPresetId } >= 4) {
+            expandedByUser = true
+        }
+    }
+    val expandRows = canExpandPresets && expandedByUser
+    val rowsVisibility = remember { Animatable(0f) }
+    LaunchedEffect(expandRows) {
+        // Use the Alarm placement stiffness with critical damping for the grouped row glide.
+        val rowGlide = spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = AlarmCardPlacementStiffness,
+            visibilityThreshold = .015f,
+        )
+        rowsVisibility.animateTo(if (expandRows) 1f else 0f, rowGlide)
+    }
+    val chevronVisibility = animateFloatAsState(
+        if (canExpandPresets) 1f else 0f, tween(TIMER_CHEVRON_MOTION_MS, easing = FastOutSlowInEasing),
+        label = "timerPresetChevron",
+    )
+    val presetGridState = TimerPresetGridState(
+        rowsVisibility.asState(), chevronVisibility, expandRows,
+        if (canExpandPresets) { { expandedByUser = !expandedByUser } } else null,
+    )
 
     if (windowSizeInfo.isExpanded) {
         Box(
@@ -166,40 +215,15 @@ fun TimersScreen(
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
-                modifier = Modifier.graphicsLayer { clip = false },
+                modifier = Modifier.fillMaxSize().graphicsLayer { clip = false },
                 targetState = active,
-                transitionSpec = {
-                    if (targetState) {
-                        slideInVertically(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = 420f,
-                            ),
-                            initialOffsetY = { it / 5 },
-                        ) + fadeIn(tween(220)) togetherWith
-                            (slideOutVertically(
-                                animationSpec = tween(160),
-                                targetOffsetY = { -it / 10 },
-                            ) + fadeOut(tween(140))) using SizeTransform(clip = false)
-                    } else {
-                        slideInVertically(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = 420f,
-                            ),
-                            initialOffsetY = { -it / 10 },
-                        ) + fadeIn(tween(220)) togetherWith
-                            (slideOutVertically(
-                                animationSpec = tween(160),
-                                targetOffsetY = { it / 5 },
-                            ) + fadeOut(tween(140))) using SizeTransform(clip = false)
-                    }
-                },
+                transitionSpec = { timerBodyTransition(dialOffsetPx, entryOffsetPx) },
                 label = "timerBodyExpanded",
             ) { showingActive ->
-                if (showingActive && timer != null) {
+                val displayedTimer = timer ?: lastTimer
+                if (showingActive && displayedTimer != null) {
                     ExpandedRunningTimerBody(
-                        timer = timer,
+                        timer = displayedTimer,
                         nowElapsedMillis = nowElapsedMillis,
                         isFinished = isFinished,
                         onPauseResume = pauseResume,
@@ -211,119 +235,159 @@ fun TimersScreen(
                     )
                 } else {
                     ExpandedSetTimerBody(
-                        draft = draft,
+                        draft = displayedDraft,
+                        presetGridState = presetGridState,
                         presets = presets,
+                        revealPresetId = revealPresetId,
+                        onPresetRevealed = onPresetRevealed,
                         onDigit = onDigit,
                         onBackspace = onBackspace,
                         onResetDraft = onResetDraft,
                         onPreset = onPreset,
-                        onEditPreset = onEditPreset,
+                        onPresetsChanged = onPresetsChanged,
                         onStart = onStart,
+                        startEnabled = manualDuration,
                     )
                 }
             }
         }
     } else {
-        val density = LocalDensity.current
-        var lightingRoot by remember { mutableStateOf<LayoutCoordinates?>(null) }
-        var lightingCenter by remember { mutableStateOf<Offset?>(null) }
-        var lightingSize by remember { mutableStateOf(0.dp) }
-        Box(modifier.fillMaxSize().padding(contentPadding).onPlaced { lightingRoot = it }) {
-        if (running && lightingCenter != null) {
-            // Keep the lighting outside the body's scrolling raster bounds, as for Stopwatch.
-            Box(Modifier.offset {
-                val center = lightingCenter ?: Offset.Zero
-                val half = with(density) { lightingSize.toPx() / 2f }
-                IntOffset((center.x - half).roundToInt(), (center.y - half).roundToInt())
-            }.size(lightingSize).graphicsLayer {
-                scaleX = dialScale.value; scaleY = dialScale.value
-            }.clockLighting(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface.luminance() < .5f))
-        }
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            BoxWithConstraints(
-                Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                // Use the same width-derived readout geometry as the setup body. Prefer
-                // room for a preset row; scroll rather than reduce targets below 60dp.
-                val readoutHeight = timerReadoutGeometry((maxWidth - 16.dp).coerceAtLeast(0.dp), formatTimer(draft)).capHeight + 24.dp
-                val presetSpace = 54.dp + 24.dp * LocalDensity.current.fontScale
-                val bodySpacing = 4.dp + 6.dp + 24.dp + 18.dp + 18.dp
-                val keyHeight = timerKeyHeight(maxHeight, readoutHeight, presetSpace, bodySpacing)
-                AnimatedContent(
-                    modifier = Modifier.persistentScrollEdges(bodyScroll).graphicsLayer { clip = false },
-                    targetState = active,
-                    transitionSpec = {
-                        if (targetState) {
-                            slideInVertically(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 420f,
-                                ),
-                                initialOffsetY = { it / 5 },
-                            ) + fadeIn(tween(220)) togetherWith
-                                (slideOutVertically(
-                                    animationSpec = tween(160),
-                                    targetOffsetY = { -it / 10 },
-                                ) + fadeOut(tween(140))) using SizeTransform(clip = false)
-                        } else {
-                            slideInVertically(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = 420f,
-                                ),
-                                initialOffsetY = { -it / 10 },
-                            ) + fadeIn(tween(220)) togetherWith
-                                (slideOutVertically(
-                                    animationSpec = tween(160),
-                                    targetOffsetY = { it / 5 },
-                                ) + fadeOut(tween(140))) using SizeTransform(clip = false)
+        val bodyTransition = updateTransition(active, label = "timerBody")
+        val lightingOffset by bodyTransition.animateDp(
+            transitionSpec = { tween(if (targetState) TIMER_GLIDE_IN_MS else TIMER_GLIDE_OUT_MS) },
+            label = "timerDialLightingOffset",
+        ) { showingActive -> if (showingActive) 0.dp else TimerDialGlide }
+        val lightingAlpha by animateFloatAsState(
+            targetValue = if (running) 1f else 0f,
+            animationSpec = tween(durationMillis = if (running) 220 else 155),
+            label = "timerDialLighting",
+        )
+        val toolbarInset = contentPadding.calculateTopPadding()
+        val dockHeight = contentPadding.calculateBottomPadding()
+        BoxWithConstraints(modifier.fillMaxSize().padding(bottom = dockHeight)) {
+            if (lightingAlpha > 0f || running) {
+                Box(
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(top = toolbarInset + 16.dp, start = 20.dp, end = 20.dp)
+                        .widthIn(max = (maxHeight - toolbarInset - TIMER_ROW_HEIGHT - 42.dp).coerceIn(0.dp, 420.dp))
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .graphicsLayer {
+                            alpha = lightingAlpha
+                            translationY = lightingOffset.toPx()
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            scaleX = dialScale.value
+                            scaleY = dialScale.value
                         }
-                    },
-                    label = "timerBody",
-                ) { showingActive ->
-                    if (showingActive && timer != null) {
-                        RunningTimerBody(timer, nowElapsedMillis, isFinished, pauseResume, dialScale.value, dialEnabled,
-                            onDialPositioned = { coordinates ->
-                                lightingRoot?.takeIf { it.isAttached }?.let { root ->
-                                    lightingCenter = root.localPositionOf(coordinates,
-                                        Offset(coordinates.size.width / 2f, coordinates.size.height / 2f))
-                                    lightingSize = with(density) { coordinates.size.width.toDp() }
+                        .clockLighting(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.surface.luminance() < .5f,
+                        ),
+                )
+            }
+            Box(Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    // Use the same width-derived readout geometry as the setup body. Prefer
+                    // room for a preset row; scroll rather than reduce targets below 60dp.
+                    val readoutHeight = timerReadoutGeometry((maxWidth - 56.dp).coerceAtLeast(0.dp), formatTimer(displayedDraft)).capHeight + 24.dp
+                    val presetHeight = timerPresetPillHeight()
+                    val presetSpace = presetHeight + 32.dp
+                    val bodySpacing = 4.dp + 6.dp + 24.dp + 10.dp
+                    val viewportHeight = (maxHeight - toolbarInset).coerceAtLeast(0.dp)
+                    // Keep keypad sizing independent of the actual scroll content and Start placement.
+                    val keyHeight = timerKeyHeight(viewportHeight - TIMER_ROW_HEIGHT - 26.dp, readoutHeight, presetSpace, bodySpacing)
+                    bodyTransition.AnimatedContent(
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = { timerBodyTransition(dialOffsetPx, entryOffsetPx) },
+                    ) { showingActive ->
+                        val displayedTimer = timer ?: lastTimer
+                        if (showingActive && displayedTimer != null) {
+                            Box(Modifier.fillMaxSize().padding(
+                                start = 20.dp, end = 20.dp, top = toolbarInset, bottom = TIMER_ROW_HEIGHT + 26.dp,
+                            )) {
+                                RunningTimerBody(displayedTimer, nowElapsedMillis, isFinished, pauseResume, dialScale.value, dialEnabled)
+                            }
+                        } else {
+                            val scrollClearance = timerDockBottomPadding(dockHeight)
+                            val density = LocalDensity.current
+                            val hiddenRowsHeight = {
+                                with(density) {
+                                    val stride = presetHeight.roundToPx() + TimerPresetRowSpacing.roundToPx()
+                                    val visibleRows = timerPresetTailExtent(extraPresetRows, rowsVisibility.value)
+                                    (stride * extraPresetRows - (stride * visibleRows).roundToInt()).toDp()
                                 }
-                            })
-                    } else {
-                        SetTimerBody(
-                            keyHeight = keyHeight,
-                            draft = draft,
-                            presets = presets,
-                            onDigit = onDigit,
-                            onBackspace = onBackspace,
-                            onResetDraft = onResetDraft,
-                            onPreset = onPreset,
-                            onEditPreset = onEditPreset,
-                        )
+                            }
+                            Box(
+                                Modifier.fillMaxSize().persistentScrollEdges(
+                                    state = bodyScroll,
+                                    band = TimerScrollFalloff,
+                                    preserveBackdrop = true,
+                                    dockClearance = dockHeight,
+                                    topClearance = toolbarInset,
+                                    dockTopBlurRadius = 28.dp,
+                                    hiddenContentHeight = hiddenRowsHeight,
+                                ),
+                            ) {
+                                SetTimerBody(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    keyHeight = keyHeight,
+                                    presetGridState = presetGridState,
+                                    draft = displayedDraft,
+                                    presets = presets,
+                                    revealPresetId = revealPresetId,
+                                    revealClearance = scrollClearance,
+                                    viewportHeight = viewportHeight,
+                                    bottomClearance = scrollClearance - dockHeight,
+                                    dockHeight = dockHeight,
+                                    hiddenRowsHeight = hiddenRowsHeight,
+                                    onPresetRevealed = onPresetRevealed,
+                                    onDigit = onDigit,
+                                    onBackspace = onBackspace,
+                                    onResetDraft = onResetDraft,
+                                    onPreset = onPreset,
+                                    onPresetsChanged = onPresetsChanged,
+                                    startEnabled = manualDuration,
+                                    onStart = onStart,
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
-            TimerControls(
-                hasTimer = active,
-                running = running,
-                isFinished = isFinished,
-                onStart = onStart,
-                onPauseResume = pauseResume,
-                incrementLabel = incrementLabel,
-                onExtend = onExtend,
-                onCancel = onCancel,
-            )
-            Spacer(Modifier.height(10.dp))
-        }
+                TimerControls(
+                    hasTimer = active,
+                    running = if (active) running else lastTimer?.state == TimerState.RUNNING,
+                    isFinished = isFinished,
+                    onPauseResume = pauseResume,
+                    incrementLabel = incrementLabel,
+                    onExtend = onExtend,
+                    onCancel = onCancel,
+                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
+                )
+            }
         }
     }
+}
+
+private val TimerDialGlide = 44.dp
+private const val TIMER_GLIDE_IN_MS = 260
+private const val TIMER_GLIDE_OUT_MS = 190
+private const val TIMER_CHEVRON_MOTION_MS = 240
+
+private fun AnimatedContentTransitionScope<Boolean>.timerBodyTransition(
+    dialOffsetPx: Int,
+    entryOffsetPx: Int,
+): ContentTransform {
+    // The keypad only travels a short distance so its edge falloffs stay near the viewport.
+    val incomingOffset = if (targetState) dialOffsetPx else -entryOffsetPx
+    val outgoingOffset = if (targetState) -entryOffsetPx else dialOffsetPx
+    val enter = slideInVertically(tween(TIMER_GLIDE_IN_MS)) { incomingOffset } + fadeIn(tween(220))
+    val exit = slideOutVertically(tween(TIMER_GLIDE_OUT_MS)) { outgoingOffset } + fadeOut(tween(155))
+    return (enter togetherWith exit) using null
 }
 
 private fun formatTimer(duration: Duration): String {
@@ -690,13 +754,17 @@ private fun TickerCell(
 @Composable
 private fun ExpandedSetTimerBody(
     draft: Duration,
-    presets: List<Int>,
+    presetGridState: TimerPresetGridState,
+    presets: List<TimerPreset>,
+    revealPresetId: String?,
+    onPresetRevealed: (String) -> Unit,
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
     onResetDraft: () -> Unit,
-    onPreset: (Int) -> Unit,
-    onEditPreset: (Int, Int) -> Unit,
+    onPreset: (TimerPreset) -> Unit,
+    onPresetsChanged: ((List<TimerPreset>) -> List<TimerPreset>) -> Unit,
     onStart: () -> Unit,
+    startEnabled: Boolean,
 ) {
     var isLongPressReset by remember { mutableStateOf(false) }
 
@@ -723,15 +791,21 @@ private fun ExpandedSetTimerBody(
                         onResetDraft()
                     },
                 )
-                Spacer(Modifier.height(14.dp))
-                Presets(
+                TimerPresetGrid(
                     presets = presets,
-                    onEditPreset = onEditPreset,
-                    onPreset = { seconds ->
+                    headingTopPadding = 10.dp,
+                    gridState = presetGridState,
+                    revealPresetId = revealPresetId,
+                    revealClearance = 0.dp,
+                    onPresetRevealed = onPresetRevealed,
+                    onPresetsChanged = onPresetsChanged,
+                    onPreset = { preset ->
                         isLongPressReset = false
-                        onPreset(seconds)
+                        onPreset(preset)
                     },
                 )
+                Spacer(Modifier.height(TIMER_START_GAP))
+                TimerEntryStart(startEnabled, onStart, wide = true)
             }
         },
         rightPane = {
@@ -743,24 +817,6 @@ private fun ExpandedSetTimerBody(
                     rollDirection = TimerRollDirection.UP,
                     enableStagger = isLongPressReset,
                 )
-                Spacer(Modifier.height(32.dp))
-                Box(
-                    modifier = Modifier
-                        .width(220.dp)
-                        .height(56.dp),
-                ) {
-                    WidePill(
-                        text = "Start",
-                        icon = Icons.Rounded.PlayArrow,
-                        onClick = onStart,
-                        container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .72f),
-                        content = MaterialTheme.colorScheme.onPrimaryContainer,
-                        height = 56.dp,
-                        compact = true,
-                        fillWidth = true,
-                        glow = false,
-                    )
-                }
             }
         },
         leftWeight = 1.1f,
@@ -827,14 +883,17 @@ private fun ExpandedRunningTimerBody(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = if (isFinished) "TIME'S UP" else when (timer.state) {
-                                TimerState.PAUSED -> "PAUSED"
-                                TimerState.RUNNING -> "TIMER"
+                                TimerState.PAUSED -> timer.label.ifBlank { "Timer" }.uppercase()
+                                TimerState.RUNNING -> timer.label.ifBlank { "Timer" }.uppercase()
                                 else -> "READY"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isFinished) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .65f),
                             letterSpacing = 1.8.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
+                        if (isFinished) FinishedTimerName(timer)
                     }
                 }
             }
@@ -928,16 +987,28 @@ private fun ExpandedRunningTimerBody(
 
 @Composable
 private fun SetTimerBody(
+    modifier: Modifier,
     keyHeight: Dp,
+    presetGridState: TimerPresetGridState,
     draft: Duration,
-    presets: List<Int>,
+    presets: List<TimerPreset>,
+    revealPresetId: String?,
+    revealClearance: Dp,
+    viewportHeight: Dp,
+    bottomClearance: Dp,
+    dockHeight: Dp,
+    hiddenRowsHeight: () -> Dp,
+    onPresetRevealed: (String) -> Unit,
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
     onResetDraft: () -> Unit,
-    onPreset: (Int) -> Unit,
-    onEditPreset: (Int, Int) -> Unit,
+    onPreset: (TimerPreset) -> Unit,
+    onPresetsChanged: ((List<TimerPreset>) -> List<TimerPreset>) -> Unit,
+    startEnabled: Boolean,
+    onStart: () -> Unit,
 ) {
     var isLongPressReset by remember { mutableStateOf(false) }
+    val presetHeight = timerPresetPillHeight()
 
     LaunchedEffect(draft) {
         if (!draft.isZero) {
@@ -945,120 +1016,81 @@ private fun SetTimerBody(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(4.dp))
-        TickerTimerReadout(
-            text = formatTimer(draft),
-            autoSize = true,
-            setupCellExtraHeight = 24.dp,
-            numeralWidth = 82f,
-            rollDirection = TimerRollDirection.UP,
-            enableStagger = isLongPressReset,
-        )
-        Spacer(Modifier.height(6.dp))
-        Keypad(
-            keyHeight = keyHeight,
-            onDigit = { char ->
-                isLongPressReset = false
-                onDigit(char)
-            },
-            onBackspace = {
-                isLongPressReset = false
-                onBackspace()
-            },
-            onResetDraft = {
-                isLongPressReset = true
-                onResetDraft()
-            },
-        )
-        Spacer(Modifier.height(18.dp))
-        Presets(
-            presets = presets,
-            onEditPreset = onEditPreset,
-            onPreset = { seconds ->
-                isLongPressReset = false
-                onPreset(seconds)
-            },
-        )
-        Spacer(Modifier.height(18.dp))
-    }
-}
-
-@Composable
-private fun Presets(
-    presets: List<Int>,
-    onPreset: (Int) -> Unit,
-    onEditPreset: (Int, Int) -> Unit,
-) {
-    var editingIndex by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
-    editingIndex?.let { index ->
-        presets.getOrNull(index)?.let { seconds ->
-            SinglePresetEditDialog(
-                title = "Preset ${index + 1}", initialSeconds = seconds,
-                onDismiss = { editingIndex = null },
-                onConfirm = { updated -> onEditPreset(index, updated); editingIndex = null },
-            )
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(
-            "Presets",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            val style = MaterialTheme.typography.labelLargeEmphasized
-            val required = with(density) { (presets.maxOfOrNull {
-                measurer.measure(formatPresetLabel(it), style).size.width
-            } ?: 0).toDp() } + 24.dp
-            val maxColumns = ((maxWidth + 6.dp) / (required + 6.dp)).toInt().coerceIn(1, presets.size.coerceAtLeast(1))
-            val rows = (presets.size + maxColumns - 1) / maxColumns
-            val columns = if (rows == 0) 1 else (presets.size + rows - 1) / rows
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                presets.chunked(columns).forEachIndexed { rowIndex, row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEachIndexed { columnIndex, seconds ->
-                            val index = rowIndex * columns + columnIndex
-                            Box(Modifier.weight(1f)) {
-                                PresetButton(seconds, onClick = { onPreset(seconds) },
-                                    onLongClick = { editingIndex = index })
-                            }
-                        }
-                    }
-                }
+    Layout(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        content = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(4.dp))
+                TickerTimerReadout(
+                    text = formatTimer(draft),
+                    autoSize = true,
+                    setupCellExtraHeight = 24.dp,
+                    numeralWidth = 82f,
+                    rollDirection = TimerRollDirection.UP,
+                    enableStagger = isLongPressReset,
+                )
+                Spacer(Modifier.height(6.dp))
+                Keypad(
+                    keyHeight = keyHeight,
+                    onDigit = { char ->
+                        isLongPressReset = false
+                        onDigit(char)
+                    },
+                    onBackspace = {
+                        isLongPressReset = false
+                        onBackspace()
+                    },
+                    onResetDraft = {
+                        isLongPressReset = true
+                        onResetDraft()
+                    },
+                )
+                TimerPresetGrid(
+                    presets = presets,
+                    headingTopPadding = 10.dp,
+                    gridState = presetGridState,
+                    revealPresetId = revealPresetId,
+                    revealClearance = revealClearance,
+                    onPresetRevealed = onPresetRevealed,
+                    onPresetsChanged = onPresetsChanged,
+                    onPreset = { preset ->
+                        isLongPressReset = false
+                        onPreset(preset)
+                    },
+                )
             }
+            TimerEntryStart(startEnabled, onStart)
+        },
+    ) { children, constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val body = children[0].measure(loose)
+        val start = children[1].measure(loose)
+        val naturalStart = body.height + TIMER_START_GAP.roundToPx()
+        val naturalHeight = naturalStart + start.height
+        val viewport = viewportHeight.roundToPx()
+        val fullHeight = naturalHeight + hiddenRowsHeight().roundToPx()
+        val topGutter = if (fullHeight > viewport) {
+            TimerScrollFalloff.roundToPx()
+        } else 0
+        val rowStride = presetHeight.roundToPx() + TimerPresetRowSpacing.roundToPx()
+        val expandedStart = fullHeight - start.height
+        val collapsedStart = expandedStart - rowStride * extraPresetRowCount(presets.size)
+        val dockStart = viewport - topGutter - start.height
+        val dockedStart = maxOf(collapsedStart, dockStart)
+        val progress = presetGridState.rowsVisibility.value
+        // Interpolate between fixed endpoints so Start never reverses as the rows catch up.
+        val startY = maxOf(naturalStart, dockedStart + ((expandedStart - dockedStart) * progress).roundToInt())
+        val fullGutter = (dockHeight + bottomClearance).roundToPx()
+        val dockApproach = if (collapsedStart <= dockStart) ((fullGutter - dockHeight.roundToPx()) * (1f - progress)).roundToInt() else 0
+        val bottomGutter = fullGutter - dockApproach
+        layout(
+            constraints.maxWidth,
+            startY + start.height,
+            mapOf(ScrollBodyNaturalHeight to naturalHeight, ScrollBodyBottomClearance to bottomGutter),
+        ) {
+            body.placeRelative(0, 0)
+            start.placeRelative(0, startY)
         }
-    }
-}
-
-@Composable
-private fun PresetButton(seconds: Int, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val presetShape = RoundedCornerShape(27.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .luminousElasticClickable(shape = presetShape, onClick = onClick, onLongClick = onLongClick)
-            .clip(presetShape)
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .92f))
-            .border(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = .28f), presetShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            formatPresetLabel(seconds),
-            style = MaterialTheme.typography.labelLargeEmphasized,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
     }
 }
 
@@ -1157,7 +1189,6 @@ private fun RunningTimerBody(
     onPauseResume: () -> Unit,
     dialScale: Float,
     dialEnabled: Boolean,
-    onDialPositioned: (LayoutCoordinates) -> Unit,
 ) {
     val remaining = if (isFinished) Duration.ZERO else timer.remaining(nowElapsedMillis)
     val progress = if (isFinished) 1f else timer.fractionLeft(nowElapsedMillis).coerceIn(0f, 1f)
@@ -1170,12 +1201,11 @@ private fun RunningTimerBody(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         androidx.compose.foundation.layout.BoxWithConstraints {
-            val circleSize = minOf(maxWidth, size)
+            val circleSize = minOf(maxWidth, maxHeight, size)
             Box(
                 modifier = Modifier
                     .size(circleSize)
                     .graphicsLayer { scaleX = dialScale; scaleY = dialScale }
-                    .onGloballyPositioned(onDialPositioned)
                     .timerDialTap(dialEnabled, timer.state == TimerState.RUNNING, onPauseResume)
                     .clip(CircleShape)
                     .background(surface)
@@ -1198,17 +1228,33 @@ private fun RunningTimerBody(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = if (isFinished) "TIME'S UP" else when (timer.state) {
-                            TimerState.PAUSED -> "PAUSED"
-                            TimerState.RUNNING -> "TIMER"
+                            TimerState.PAUSED -> timer.label.ifBlank { "Timer" }.uppercase()
+                            TimerState.RUNNING -> timer.label.ifBlank { "Timer" }.uppercase()
                             else -> "READY"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isFinished) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .65f),
                         letterSpacing = 1.8.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
+                    if (isFinished) FinishedTimerName(timer)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FinishedTimerName(timer: ClockTimer) {
+    if (timer.label.isNotBlank() && timer.label != "Timer") {
+        Text(
+            timer.label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1327,68 +1373,10 @@ private fun buildSquigglePath(
 }
 
 @Composable
-private fun TimerControls(
-    hasTimer: Boolean,
-    running: Boolean,
-    isFinished: Boolean = false,
-    onStart: () -> Unit,
-    onPauseResume: () -> Unit,
-    incrementLabel: String,
-    onExtend: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    if (isFinished) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TIMER_ROW_HEIGHT)
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            WidePill(
-                text = "Dismiss",
-                icon = Icons.Rounded.Close,
-                onClick = onCancel,
-                container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
-                content = MaterialTheme.colorScheme.onTertiaryContainer,
-                height = TIMER_ROW_HEIGHT,
-                compact = true,
-                fillWidth = true,
-                glow = false,
-            )
-        }
-        return
-    }
-    // Intentionally mirrors the Stopwatch control morph so the Timer page uses the exact same
-    // expansion rhythm, spacing, and button choreography. The expanded row is simply Pause/Resume,
-    // Add ten seconds, Cancel instead of Lap/Reset/Stop.
-    val expanded = hasTimer
-    val expand by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "timerControlsExpand",
-    )
-    val label by animateFloatAsState(
-        targetValue = if (expanded) 0f else 1f,
-        animationSpec = tween(durationMillis = TIMER_LABEL_FADE_MS),
-        label = "timerControlsLabel",
-    )
-    val split by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = TIMER_SPLIT_MS,
-            delayMillis = if (expanded) TIMER_EXPAND_LEAD_MS else 0,
-        ),
-        label = "timerControlsSplit",
-    )
-    val e = expand.coerceIn(0f, 1f)
-
-    SubcomposeLayout(
-        Modifier.fillMaxWidth().height(TIMER_ROW_HEIGHT).padding(horizontal = 20.dp),
-    ) { constraints ->
+private fun TimerEntryStart(enabled: Boolean, onStart: () -> Unit, wide: Boolean = false) {
+    SubcomposeLayout(Modifier.fillMaxWidth().height(TIMER_ROW_HEIGHT).padding(horizontal = 12.dp)) { constraints ->
         val full = constraints.maxWidth
-        val h = TIMER_ROW_HEIGHT.roundToPx()
-
+        val h = constraints.maxHeight
         val rowWidth = subcompose("timerRowProbe") {
             DigitRow(
                 part = "00",
@@ -1411,82 +1399,89 @@ private fun TimerControls(
             )
         }.first().measure(Constraints(minHeight = h, maxHeight = h)).width
 
-        val collapsedW = maxOf(rowWidth - TIMER_ROW_INSET.roundToPx(), natural).coerceAtMost(full)
-        val collapsedX = ((full - collapsedW) / 2).coerceAtLeast(0)
-        val w = lerp(collapsedW, full, e)
-        val x = lerp(collapsedX, 0, e)
-
-        val single = if (split < 1f) {
-            subcompose("timerSingle") {
-                Box(Modifier.graphicsLayer { alpha = 1f - split }) {
-                    WidePill(
-                        text = "Start",
-                        icon = Icons.Rounded.PlayArrow,
-                        onClick = onStart,
-                        container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .72f),
-                        content = MaterialTheme.colorScheme.onPrimaryContainer,
-                        height = TIMER_ROW_HEIGHT,
-                        compact = true,
-                        contentPaddingH = 28.dp,
-                        contentAlpha = label,
-                        glow = false,
-                    )
-                }
-            }.first().measure(Constraints.fixed(w, h))
-        } else null
-
-        val trio = if (split > 0f) {
-            subcompose("timerTrio") {
-                Box(Modifier.graphicsLayer { alpha = split }) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(TIMER_GAP * split)) {
-                        Box(Modifier.weight(1f)) {
-                            WidePill(
-                                text = if (running) "Pause" else "Resume",
-                                icon = if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                onClick = onPauseResume,
-                                height = TIMER_ROW_HEIGHT,
-                                compact = true,
-                                glow = false,
-                            )
-                        }
-                        Box(Modifier.weight(1f)) {
-                            WidePill(
-                                text = incrementLabel,
-                                icon = Icons.Rounded.Add,
-                                onClick = onExtend,
-                                height = TIMER_ROW_HEIGHT,
-                                compact = true,
-                                glow = false,
-                            )
-                        }
-                        Box(Modifier.weight(1f)) {
-                            WidePill(
-                                text = "Cancel",
-                                icon = Icons.Rounded.Close,
-                                onClick = onCancel,
-                                height = TIMER_ROW_HEIGHT,
-                                outlined = true,
-                                content = MaterialTheme.colorScheme.onSurface,
-                                compact = true,
-                                glow = false,
-                            )
-                        }
-                    }
-                }
-            }.first().measure(Constraints.fixed(full, h))
-        } else null
-
-        layout(full, h) {
-            single?.place(x, 0)
-            trio?.place(0, 0)
-        }
+        val width = if (wide) minOf(full, 220.dp.roundToPx())
+            else maxOf(rowWidth - TIMER_ROW_INSET.roundToPx(), natural).coerceAtMost(full)
+        val button = subcompose("timerStartButton") {
+            WidePill(
+                text = "Start", icon = Icons.Rounded.PlayArrow, onClick = onStart,
+                container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .72f),
+                content = MaterialTheme.colorScheme.onPrimaryContainer,
+                height = TIMER_ROW_HEIGHT, compact = true, contentPaddingH = 28.dp, glow = false,
+                enabled = enabled, backdrop = MaterialTheme.colorScheme.background,
+            )
+        }.single().measure(Constraints.fixed(width, h))
+        layout(full, h) { button.placeRelative((full - width) / 2, 0) }
     }
 }
 
+@Composable
+private fun TimerControls(
+    hasTimer: Boolean,
+    running: Boolean,
+    isFinished: Boolean = false,
+    onPauseResume: () -> Unit,
+    incrementLabel: String,
+    onExtend: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (isFinished) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(TIMER_ROW_HEIGHT)
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            WidePill(
+                text = "Dismiss",
+                icon = Icons.Rounded.Close,
+                onClick = onCancel,
+                container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
+                content = MaterialTheme.colorScheme.onTertiaryContainer,
+                height = TIMER_ROW_HEIGHT,
+                compact = true,
+                fillWidth = true,
+                glow = false,
+            )
+        }
+        return
+    }
+    val split by animateFloatAsState(
+        targetValue = if (hasTimer) 1f else 0f,
+        animationSpec = tween(TIMER_SPLIT_MS, delayMillis = if (hasTimer) TIMER_EXPAND_LEAD_MS else 0),
+        label = "timerControlsSplit",
+    )
+    if (!hasTimer && split <= 0f) return
+    Row(
+        modifier.fillMaxWidth().height(TIMER_ROW_HEIGHT).padding(horizontal = 20.dp)
+            .graphicsLayer { alpha = split },
+        horizontalArrangement = Arrangement.spacedBy(TIMER_GAP * split),
+    ) {
+        WidePill(
+            text = if (running) "Pause" else "Resume",
+            icon = if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            onClick = onPauseResume, modifier = Modifier.weight(1f),
+            height = TIMER_ROW_HEIGHT, compact = true, glow = false, enabled = hasTimer,
+        )
+        WidePill(
+            text = incrementLabel, icon = Icons.Rounded.Add, onClick = onExtend,
+            modifier = Modifier.weight(1f), height = TIMER_ROW_HEIGHT, compact = true, glow = false,
+            enabled = hasTimer,
+        )
+        WidePill(
+            text = "Cancel", icon = Icons.Rounded.Close, onClick = onCancel,
+            modifier = Modifier.weight(1f), height = TIMER_ROW_HEIGHT, outlined = true,
+            content = MaterialTheme.colorScheme.onSurface, compact = true, glow = false,
+            enabled = hasTimer,
+        )
+    }
+}
+
+private val TIMER_START_GAP = 22.dp
 private val TIMER_GAP = 6.dp
 private val TIMER_ROW_HEIGHT = 56.dp
 private val TIMER_ROW_INSET = 10.dp
 private const val TIMER_EXPAND_LEAD_MS = 95
 private const val TIMER_SPLIT_MS = 150
-private const val TIMER_LABEL_FADE_MS = 70
 

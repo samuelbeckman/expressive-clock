@@ -214,7 +214,7 @@ fun StopwatchScreen(
             modifier = Modifier.fillMaxSize().systemBarFalloffs(
                 enabled = { listState.canScrollBackward || listState.canScrollForward },
                 topPopulated = { listState.canScrollBackward },
-                bottomPopulated = { listState.canScrollForward },
+                dockClearance = contentPadding.calculateBottomPadding(),
             ),
             userScrollEnabled = true,
             contentPadding = PaddingValues(
@@ -451,6 +451,7 @@ private fun ExpandedStopwatchControls(
                     }) {
                         WidePill(
                             text = if (slot == "lap") "Lap" else "Reset",
+                            enabled = slot != "lap" || running,
                             icon = if (slot == "reset") Icons.Rounded.Replay else null,
                             onClick = { if (!idle) { if (slot == "lap") onLap() else onReset() } },
                             container = if (slot == "lap") MaterialTheme.colorScheme.surfaceContainerHighest
@@ -779,7 +780,7 @@ private fun StopwatchControls(
                 Box(Modifier.graphicsLayer { alpha = split }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(GAP * split)) {
                         Box(Modifier.weight(1f)) {
-                            WidePill(text = "Lap", onClick = onLap, height = ROW_HEIGHT, compact = true, glow = false)
+                            WidePill(text = "Lap", onClick = onLap, height = ROW_HEIGHT, compact = true, glow = false, enabled = running)
                         }
                         Box(Modifier.weight(1f)) {
                             WidePill(

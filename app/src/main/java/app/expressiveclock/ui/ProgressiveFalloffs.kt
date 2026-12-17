@@ -36,22 +36,34 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+internal val DockFalloffRadius = 48.dp
+internal const val DockFalloffRamp = .5f
+internal fun dockFalloffBand(clearance: Dp): Dp = clearance + 24.dp
+internal fun dockFalloffContentPadding(clearance: Dp): Dp = dockFalloffBand(clearance) + 16.dp
+
 @Composable
 internal fun Modifier.systemBarFalloffs(
     background: Color = MaterialTheme.colorScheme.background,
     enabled: () -> Boolean = { true },
     topPopulated: () -> Boolean = { true },
     bottomPopulated: () -> Boolean = { true },
+    dockClearance: Dp = 0.dp,
 ): Modifier {
     val insets = WindowInsets.safeDrawing
     val density = LocalDensity.current
     val top = insets.getTop(density)
     // Use the physical navigation inset. The keyboard has its own window treatment.
     val bottom = WindowInsets.navigationBars.getBottom(density)
+    val floatingDock = dockClearance > 0.dp
     return progressiveFalloffs(
         background = background,
         startBand = if (top > 0) with(density) { top.toDp() } + 8.dp else 0.dp,
-        endBand = if (bottom > 0) with(density) { bottom.toDp() } + 12.dp else 0.dp,
+        endBand = if (floatingDock) dockFalloffBand(dockClearance)
+            else if (bottom > 0) with(density) { bottom.toDp() } + 12.dp else 0.dp,
+        endRadius = if (floatingDock) DockFalloffRadius else 14.dp,
+        endRampFraction = if (floatingDock) DockFalloffRamp else 1f,
+        endPreserveBackdrop = floatingDock,
+        endSoftenBoundary = floatingDock,
         softenBoundary = false,
         startStrength = { if (topPopulated()) 1f else 0f },
         endStrength = { if (bottomPopulated()) 1f else 0f },
@@ -66,9 +78,14 @@ internal fun Modifier.progressiveFalloffs(
     startBand: Dp = 32.dp,
     endBand: Dp = 32.dp,
     radius: Dp = 14.dp,
+    endRadius: Dp = radius,
+    startRampFraction: Float = 1f,
+    endRampFraction: Float = 1f,
     vertical: Boolean = true,
     softenBoundary: Boolean = true,
     preserveBackdrop: Boolean = false,
+    endPreserveBackdrop: Boolean = preserveBackdrop,
+    endSoftenBoundary: Boolean = softenBoundary,
     startStrength: () -> Float = { 1f },
     endStrength: () -> Float = { 1f },
     enabled: () -> Boolean = { true },
@@ -76,14 +93,17 @@ internal fun Modifier.progressiveFalloffs(
     if (startBand <= 0.dp && endBand <= 0.dp) return this
     val density = LocalDensity.current
     val kernel = with(density) { radius.toPx() }
+    val endKernel = with(density) { endRadius.toPx() }
     val sharp = rememberGraphicsLayer()
     val startLayer = if (startBand > 0.dp) rememberGraphicsLayer() else null
     val endLayer = if (endBand > 0.dp) rememberGraphicsLayer() else null
-    val startBlur = remember(startLayer, kernel, vertical, softenBoundary, preserveBackdrop) {
-        startLayer?.let { ProgressiveBlurBand(it, kernel, vertical, leading = true, softenBoundary = softenBoundary, preserveBackdrop = preserveBackdrop) }
+    val startBlur = remember(startLayer, kernel, vertical, softenBoundary, preserveBackdrop, startRampFraction) {
+        startLayer?.let { ProgressiveBlurBand(it, kernel, vertical, leading = true,
+            softenBoundary = softenBoundary, preserveBackdrop = preserveBackdrop, rampFraction = startRampFraction) }
     }
-    val endBlur = remember(endLayer, kernel, vertical, softenBoundary, preserveBackdrop) {
-        endLayer?.let { ProgressiveBlurBand(it, kernel, vertical, leading = false, softenBoundary = softenBoundary, preserveBackdrop = preserveBackdrop) }
+    val endBlur = remember(endLayer, endKernel, vertical, endSoftenBoundary, endPreserveBackdrop, endRampFraction) {
+        endLayer?.let { ProgressiveBlurBand(it, endKernel, vertical, leading = false, softenBoundary = endSoftenBoundary,
+            preserveBackdrop = endPreserveBackdrop, rampFraction = endRampFraction) }
     }
     val paint = remember { Paint() }
     return drawWithContent {
@@ -107,7 +127,8 @@ internal fun Modifier.progressiveFalloffs(
         // Isolate the list so the edge mask only removes list pixels and reveals the
         // continuous lighting already painted by the parent.
         val canvas = drawContext.canvas
-        if (preserveBackdrop) canvas.saveLayer(Rect(Offset.Zero, size), paint)
+        val isolateBackdrop = preserveBackdrop || endPreserveBackdrop
+        if (isolateBackdrop) canvas.saveLayer(Rect(Offset.Zero, size), paint)
         if (useShader) {
             sharp.record { this@drawWithContent.drawContent() }
             drawLayer(sharp)
@@ -116,7 +137,7 @@ internal fun Modifier.progressiveFalloffs(
         }
         if (first > .001f) startBlur?.let { with(it) { drawBand(sharp, background, 0f, start, first, hardware) } }
         if (last > .001f) endBlur?.let { with(it) { drawBand(sharp, background, length - end, end, last, hardware) } }
-        if (preserveBackdrop) canvas.restore()
+        if (isolateBackdrop) canvas.restore()
     }
 }
 
@@ -127,8 +148,9 @@ private class ProgressiveBlurBand(
     private val leading: Boolean,
     private val softenBoundary: Boolean,
     private val preserveBackdrop: Boolean,
+    rampFraction: Float = 1f,
 ) {
-    private val shader = if (Build.VERSION.SDK_INT >= 33) runCatching { VariableGaussian(vertical, leading, preserveBackdrop) }
+    private val shader = if (Build.VERSION.SDK_INT >= 33) runCatching { VariableGaussian(vertical, leading, preserveBackdrop, rampFraction) }
         .onFailure { Log.w("ProgressiveBlur", "Using edge fade fallback", it) }.getOrNull() else null
     val supported get() = shader != null
 
@@ -199,6 +221,7 @@ private class VariableGaussian(
     private val vertical: Boolean,
     private val leading: Boolean,
     private val preserveBackdrop: Boolean,
+    private val rampFraction: Float,
 ) {
     private val mask = if (preserveBackdrop) RuntimeShader("""
         uniform float start;
@@ -241,13 +264,23 @@ private class VariableGaussian(
                 minOf(radius * 1.5f, band * .45f) * axisScale else 0f)
             shader.setFloatUniform("background", background.red, background.green, background.blue, 1f)
             shader.setFloatUniform("radius", radius * if (index == 0) sx else sy)
+            shader.setFloatUniform("rampFraction", rampFraction)
             shader.setFloatUniform("atTop", if (leading) 1f else 0f)
             shader.setFloatUniform("bufW", buffer.width.toFloat())
             shader.setFloatUniform("bufH", buffer.height.toFloat())
         }
         val horizontal = android.graphics.RenderEffect.createRuntimeShaderEffect(shaders[0], "content")
         val verticalPass = android.graphics.RenderEffect.createRuntimeShaderEffect(shaders[1], "content")
-        effect = android.graphics.RenderEffect.createChainEffect(verticalPass, horizontal).asComposeRenderEffect()
+        val gaussian = android.graphics.RenderEffect.createChainEffect(verticalPass, horizontal)
+        val filtered = if (rampFraction < 1f) {
+            // Pre-filter wide bands at the spacing between samples, so fine text strokes
+            // dissolve into the blur instead of repeating as a grid of discrete taps.
+            val prefilter = android.graphics.RenderEffect.createBlurEffect(
+                radius * sx / 12f, radius * sy / 12f, android.graphics.Shader.TileMode.CLAMP,
+            )
+            android.graphics.RenderEffect.createChainEffect(gaussian, prefilter)
+        } else gaussian
+        effect = filtered.asComposeRenderEffect()
         lastBuffer = buffer
         lastSx = sx
         lastSy = sy
@@ -265,6 +298,7 @@ private class VariableGaussian(
             uniform float boundaryFade;
             uniform half4 background;
             uniform float radius;
+            uniform float rampFraction;
             uniform float atTop;
             uniform float bufW;
             uniform float bufH;
@@ -273,7 +307,8 @@ private class VariableGaussian(
                 float t = clamp(atTop > 0.5 ? (band - (POSITION - bandOrigin)) / ramp : (POSITION - bandOrigin) / ramp, 0.0, 1.0);
                 float edgeAlpha = EDGE_ALPHA;
                 if (edgeAlpha <= 0.001) return half4(0.0);
-                float step = radius * t * t / 12.0;
+                float blur = rampFraction < 1.0 ? smoothstep(0.0, rampFraction, t) : t * t;
+                float step = radius * blur / 12.0;
                 float2 minB = float2(0.5, 0.5);
                 float2 maxB = float2(bufW - 0.5, bufH - 0.5);
                 if (step < 0.015) {

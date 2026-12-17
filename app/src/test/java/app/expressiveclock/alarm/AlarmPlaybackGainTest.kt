@@ -6,7 +6,7 @@ import org.junit.Test
 
 class AlarmPlaybackGainTest {
     @Test fun rampsFromQuietToFullGainAndClampsAtEitherEnd() {
-        for (seconds in listOf(15, 30, 60, 120)) {
+        for (seconds in listOf(5, 10, 15, 30, 60, 120)) {
             val duration = seconds * 1_000L
             val start = alarmPlaybackGain(0, duration)
             val middle = alarmPlaybackGain(duration / 2, duration)

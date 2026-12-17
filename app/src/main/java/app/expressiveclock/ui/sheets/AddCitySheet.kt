@@ -3,6 +3,7 @@ package app.expressiveclock.ui.sheets
 import app.expressiveclock.ui.progressiveFalloffs
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -26,10 +27,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,40 +65,36 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { loadFailed = true }
     }
-    val results by produceState<List<WorldCity>>(emptyList(), query, existing, all) {
-        value = emptyList()
-        value = withContext(Dispatchers.Default) {
-            searchCityCatalogue(all.orEmpty(), existing, query)
+    var results by remember(query, existing, all) { mutableStateOf<List<WorldCity>?>(null) }
+    LaunchedEffect(query, existing, all) {
+        all?.let { catalogue ->
+            results = withContext(Dispatchers.Default) {
+                searchCityCatalogue(catalogue, existing, query)
+            }
         }
     }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val showingSuggestions = query.isBlank() && !results.isNullOrEmpty()
     val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val ime = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val windowHeight = LocalConfiguration.current.screenHeightDp.dp
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-    val available = (windowHeight - ime - topInset - 48.dp).coerceAtLeast(0.dp)
+    val available = (windowHeight - topInset - 48.dp).coerceAtLeast(0.dp)
     val compactHeight = minOf(windowHeight * .44f - 32.dp, 420.dp, available)
         .coerceAtLeast(minOf(280.dp, available))
     val searchHeight = minOf(windowHeight * .82f, available)
-    // Follow platform IME inset frames directly; animate only the expansion fraction so
-    // keyboard movement cannot cancel/restart the expansion or introduce a height jump.
+    // Dragging can expand the results viewport. Keyboard focus instead lifts the
+    // whole surface with the same IME motion as the Alarm editor.
     val expansion by animateFloatAsState(if (searching) 1f else 0f,
         tween(260, easing = FastOutSlowInEasing), label = "locationSheetExpansion")
     val expandedHeight = compactHeight + (searchHeight - compactHeight) * expansion
-    LaunchedEffect(Unit) { focus.clearFocus(); keyboard?.hide() }
-    LaunchedEffect(focused, sheet.hasPartiallyExpandedState) {
-        if (focused && sheet.hasPartiallyExpandedState) sheet.expand()
-    }
-    fun dismiss(add: WorldCity? = null) {
+    fun dismiss(dismissKeyboard: suspend () -> Unit, add: WorldCity? = null) {
         if (closing) return
         if (add != null && existing.any { it.sameLocation(add) }) return
         closing = true
-        focus.clearFocus(); keyboard?.hide()
         scope.launch {
             try {
+                dismissKeyboard()
                 sheet.hide()
                 if (!sheet.isVisible) {
                     if (add != null) onAdd(add)
@@ -111,8 +107,11 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
         if (focused) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
         tween(180), label = "locationSearchFocus")
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet,
+        modifier = Modifier.alarmEditorImeLift(),
+        contentWindowInsets = { WindowInsets.navigationBars },
         shape = AlarmSheetShape, dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surface) {
+        val dismissKeyboard = rememberAlarmKeyboardDismissal()
         SheetDragHandle(sheet, onDismiss, compact = true, modifier = Modifier.pointerInput(Unit) {
             // Observe without consuming: Material still owns the drag and settling gesture.
             awaitEachGesture {
@@ -126,8 +125,21 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
             }
         })
         Column(Modifier.fillMaxWidth().height(expandedHeight).navigationBarsPadding()) {
-            SelectionSheetHeader("Add Location", onCancel = { dismiss() })
-            TextField(value = query, onValueChange = { query = it; searching = true },
+            val suggestionEntrance = remember { Animatable(0f) }
+            LaunchedEffect(showingSuggestions) {
+                if (showingSuggestions && suggestionEntrance.value < 1f) {
+                    suggestionEntrance.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+                }
+            }
+            val suggestionMotion = if (showingSuggestions) {
+                Modifier.graphicsLayer {
+                    val progress = suggestionEntrance.value
+                    translationY = 10.dp.toPx() * (1f - progress)
+                    alpha = progress
+                }
+            } else Modifier
+            SelectionSheetHeader("Add Location", onCancel = { dismiss(dismissKeyboard) })
+            TextField(value = query, onValueChange = { query = it },
                 label = { Text("Search cities") }, singleLine = true, enabled = !closing,
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
@@ -140,7 +152,6 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
                     unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) searching = true
                 })
             val resultsState = rememberLazyListState()
             LazyColumn(
@@ -153,27 +164,30 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
                 state = resultsState,
                 contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { Text(if (query.isBlank()) "Suggested Cities" else "Search Results",
-                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) }
-                if (results.isEmpty()) item {
+                if (showingSuggestions || query.isNotBlank()) {
+                    item { Text(if (showingSuggestions) "Suggested Cities" else "Search Results",
+                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = suggestionMotion.padding(horizontal = 4.dp, vertical = 4.dp)) }
+                }
+                if (loadFailed || query.isNotBlank() && results?.isEmpty() == true) item {
                     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (loadFailed) "Couldn’t load cities" else if (all == null) "Loading cities…" else if (query.isBlank()) "You're up to date" else "No matching cities",
+                        Text(if (loadFailed) "Couldn’t load cities" else "No matching cities",
                             style = MaterialTheme.typography.titleMedium)
-                        Text(if (loadFailed) "Close this sheet and try again." else if (all == null) "Preparing the offline city list." else if (query.isBlank()) "Your saved locations are excluded from suggestions."
+                        Text(if (loadFailed) "Close this sheet and try again."
                             else "Search major cities, capitals or countries. Smaller towns may not be included.",
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                items(results, key = { it.id }) { city ->
+                items(results.orEmpty(), key = { it.id }) { city ->
+                    val time = remember(city.zone, nowUtcMillis) { localTime(city.zone, nowUtcMillis) }
                     ListItem(headlineContent = { Text(city.city) }, supportingContent = { Text(city.region) },
                         leadingContent = { Icon(Icons.Outlined.LocationOn, contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { Text(localTime(city.zone, nowUtcMillis),
+                        trailingContent = { Text(time,
                             style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary) },
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(enabled = !closing) { dismiss(city) })
+                        modifier = suggestionMotion.clip(RoundedCornerShape(20.dp)).clickable(enabled = !closing) { dismiss(dismissKeyboard, city) })
                 }
             }
         }

@@ -67,6 +67,9 @@ data class WidgetConfig(
     val swatch: WidgetColorSwatch = WidgetColorSwatch.BLUE,
     val analogPrimaryColor: Long? = null,
     val analogFaceColor: Long? = null,
+    val backgroundOpacity: Int = 100,
+    val worldZone: String? = null,
+    val worldCity: String? = null,
 )
 
 enum class WidgetType(val label: String) {

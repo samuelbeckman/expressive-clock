@@ -185,6 +185,7 @@ data class ClockTimer(
     val state: TimerState = TimerState.IDLE,
     val deadlineElapsedMillis: Long = 0L,
     val pausedRemaining: Duration = total,
+    val originalDuration: Duration = total,
 ) {
     fun remaining(nowElapsedMillis: Long): Duration = when (state) {
         TimerState.RUNNING ->

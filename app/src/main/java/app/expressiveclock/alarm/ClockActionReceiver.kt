@@ -39,6 +39,8 @@ class ClockActionReceiver : BroadcastReceiver() {
                     ACTION_TIMER_RESUME -> TimerScheduler.toggle(app, store, expectedTimerId, TimerState.PAUSED)
                     ACTION_TIMER_ADD -> TimerScheduler.addIncrement(app, store, background = true, expectedId = expectedTimerId)
                     ACTION_TIMER_CANCEL -> TimerScheduler.cancel(app, store, expectedTimerId)
+                    ACTION_TIMER_DISMISS_FINISHED, ACTION_TIMER_RESTART, ACTION_TIMER_EXTEND_FINISHED ->
+                        TimerScheduler.complete(app, store, id, intent.action.orEmpty())
                     ACTION_SW_TOGGLE -> StopwatchActions.toggle(app, store, now)
                     ACTION_SW_LAP -> StopwatchActions.lap(app, store, now)
                     ACTION_SW_RESET -> StopwatchActions.reset(app, store)
@@ -68,6 +70,9 @@ class ClockActionReceiver : BroadcastReceiver() {
         const val ACTION_TIMER_RESUME = "app.expressiveclock.TIMER_RESUME"
         const val ACTION_TIMER_ADD = "app.expressiveclock.TIMER_ADD"
         const val ACTION_TIMER_CANCEL = "app.expressiveclock.TIMER_CANCEL"
+        const val ACTION_TIMER_DISMISS_FINISHED = "app.expressiveclock.TIMER_DISMISS_FINISHED"
+        const val ACTION_TIMER_RESTART = "app.expressiveclock.TIMER_RESTART"
+        const val ACTION_TIMER_EXTEND_FINISHED = "app.expressiveclock.TIMER_EXTEND_FINISHED"
         const val ACTION_SW_TOGGLE = "app.expressiveclock.SW_TOGGLE"
         const val ACTION_SW_LAP = "app.expressiveclock.SW_LAP"
         const val ACTION_SW_RESET = "app.expressiveclock.SW_RESET"

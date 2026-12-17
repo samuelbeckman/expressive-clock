@@ -66,7 +66,7 @@ class AlarmService : Service() {
         Notifications.ensureChannels(this)
         when (intent?.action) {
             ACTION_START -> startRinging(intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L), intent.getLongExtra(UpcomingAlarm.AT, 0), startId)
-            ACTION_START_TIMER -> startTimerChime(startId)
+            ACTION_START_TIMER -> startTimerChime(intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L), startId)
             else -> stopSelf(startId)
         }
         // Not sticky: a restarted ringer with no intent has no idea which alarm it is, and an
@@ -93,30 +93,33 @@ class AlarmService : Service() {
         }
     }
 
-    private fun startTimerChime(startId: Int) {
+    private fun startTimerChime(id: Long, startId: Int) {
         scope.launch {
             starts.withLock {
                 val store = ClockStore(this@AlarmService)
                 val timer = store.timerNow()
-                if (timer == null || timer.state != app.expressiveclock.core.TimerState.FINISHED) {
+                if (timer == null || timer.id != id || timer.state != app.expressiveclock.core.TimerState.FINISHED) {
                     if (current?.owner !== this@AlarmService) stopSelf(startId)
                     return@launch
                 }
                 val settings = store.settingsNow()
-                ring(null, timerNotification(this@AlarmService, timer.id), settings.timers.soundUri,
-                    settings.timers.vibrate, TIMER_PATTERN, settings.alarms.silenceAfterMinutes)
+                if (activeTimerId.value == id) return@launch
+                ring(null, timerNotification(this@AlarmService, timer, settings.timers.backgroundIncrementSeconds),
+                    settings.timers.soundUri, settings.timers.vibrate, TIMER_PATTERN, settings.alarms.silenceAfterMinutes,
+                    timerId = id)
             }
         }
     }
 
     private fun ring(token: String?, notification: android.app.Notification, uri: String?, shouldVibrate: Boolean,
-                     pattern: LongArray, silenceMinutes: Int, rampSeconds: Int = 0) {
+                     pattern: LongArray, silenceMinutes: Int, rampSeconds: Int = 0, timerId: Long? = null) {
         silenceJob?.cancel()
         sound.stop()
         vibrator?.cancel()
-        foreground(notification)
         current = ActiveRinger(this, token)
         activeAlarmToken.value = token
+        activeTimerId.value = timerId
+        foreground(notification, timerId?.let(Notifications::timerCompletionId) ?: Notifications.ID_RINGING)
         if (uri != SILENT) sound.play(uri, rampSeconds)
         if (shouldVibrate) vibrate(pattern)
         // This timeout belongs to the active ringer, not a pending replacement's load job.
@@ -127,10 +130,10 @@ class AlarmService : Service() {
         }
     }
 
-    private fun foreground(n: android.app.Notification) {
+    private fun foreground(n: android.app.Notification, notificationId: Int) {
         // The two-argument API uses the type declared in the manifest on Android 10+.
         // It also avoids a shared R8 API-29 outline with unrelated widget/boot helpers.
-        startForeground(Notifications.ID_RINGING, n)
+        startForeground(notificationId, n)
     }
 
     private fun vibrate(pattern: LongArray) {
@@ -159,6 +162,7 @@ class AlarmService : Service() {
         if (current?.owner === this) {
             current = null
             activeAlarmToken.value = null
+            activeTimerId.value = null
         }
         silenceJob?.cancel()
         sound.stop()
@@ -178,6 +182,8 @@ class AlarmService : Service() {
         private data class ActiveRinger(val owner: AlarmService, val token: String?)
         private var current: ActiveRinger? = null
         private val activeAlarmToken = MutableStateFlow<String?>(null)
+        private val activeTimerId = MutableStateFlow<Long?>(null)
+        internal val ringingTimer = activeTimerId.asStateFlow()
         internal val ringingAlarm = activeAlarmToken.asStateFlow()
         internal const val EXTRA_RING_TOKEN = "ringToken"
 
@@ -197,6 +203,7 @@ class AlarmService : Service() {
         private fun finish(ringing: ActiveRinger) {
             current = null
             activeAlarmToken.value = null
+            activeTimerId.value = null
             ringing.owner.silence()
             ringing.owner.stopSelf()
         }
@@ -227,18 +234,37 @@ class AlarmService : Service() {
                 .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 11, id, token))
                 .build()
 
-        private fun timerNotification(context: Context, id: Long) =
+        internal fun timerNotification(
+            context: Context, timer: app.expressiveclock.core.ClockTimer, increment: Int, ringing: Boolean = true,
+        ) =
             NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM)
                 .setSmallIcon(R.drawable.ic_stat_timer)
-                .setContentTitle("Timer")
+                .setContentTitle(timer.label.ifBlank { "Timer" })
                 .setContentText("Time's up")
-                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 25, id))
+                .setDeleteIntent(Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_DISMISS_FINISHED, 25, timer.id))
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
-                .setContentIntent(Notifications.openApp(context, Notifications.TAB_TIMERS))
-                .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_CANCEL, 24, id))
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .apply {
+                    if (ringing) {
+                        val open = TimerRingActivity.pendingIntent(context, timer.id)
+                        setContentIntent(open)
+                        if (!app.expressiveclock.MainActivity.isClockResumed && (Build.VERSION.SDK_INT < 34 ||
+                            context.getSystemService(android.app.NotificationManager::class.java)
+                                ?.canUseFullScreenIntent() == true)
+                        ) {
+                            setFullScreenIntent(open, true)
+                        }
+                    } else {
+                        setContentIntent(Notifications.openApp(context, Notifications.TAB_TIMERS))
+                    }
+                }
+                .addAction(0, "Stop", Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_DISMISS_FINISHED, 24, timer.id))
+                .addAction(0, "Restart", Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_RESTART, 26, timer.id))
+                .addAction(0, "+${app.expressiveclock.data.formatTimerIncrement(increment)}",
+                    Notifications.broadcast(context, ClockActionReceiver.ACTION_TIMER_EXTEND_FINISHED, 27, timer.id))
                 .build()
     }
 }

@@ -1,5 +1,6 @@
 package app.expressiveclock.ui
 
+import app.expressiveclock.data.DefaultStartupPage
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -24,9 +25,17 @@ class StartupNavigationTest {
         }
     }
 
-    @Test fun newGenericEntryUsesDefaultAndRestorationKeepsCurrentSelection() {
+    @Test fun configuredPageOnlyAppliesToFreshColdEntry() {
+        val setPage = DefaultStartupPage.ALARMS
+        val lastPage = DefaultStartupPage.TIMER
+        assertEquals(Tab.ALARMS, initialClockTab(true, setPage, lastPage))
+        assertEquals(Tab.TIMERS, initialClockTab(false, setPage, lastPage))
+        assertEquals(Tab.TIMERS, initialClockTab(true, DefaultStartupPage.LAST_USED, lastPage))
+    }
+
+    @Test fun genericEntryKeepsCurrentSelection() {
         for (key in listOf(null, "unknown")) {
-            assertEquals(StartupNavigation(Tab.ALARMS, 8L),
+            assertEquals(StartupNavigation(Tab.WORLD, 8L),
                 resolveStartupNavigation(Tab.WORLD, key, 8, 7, true, Tab.ALARMS))
             assertEquals(StartupNavigation(Tab.WORLD, 8L),
                 resolveStartupNavigation(Tab.WORLD, key, 8, 8, true, Tab.ALARMS))

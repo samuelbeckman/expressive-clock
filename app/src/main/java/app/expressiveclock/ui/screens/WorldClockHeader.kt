@@ -76,7 +76,9 @@ internal fun worldClockDetailsHeight(city: WorldCity, now: Long, width: Dp): Dp 
     val description = city.timeAt(now).format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))
     val subtitle = measurer.measure(description, MaterialTheme.typography.bodySmall, maxLines = 2,
         constraints = Constraints(maxWidth = with(density) { width.roundToPx().coerceAtLeast(1) }))
-    return maxOf(100.dp, with(density) { WorldClockType.city(24.sp).lineHeight.toDp() + subtitle.size.height.toDp() } + 56.dp)
+    val title = measurer.measure(city.city, WorldClockType.city(24.sp), maxLines = 2,
+        constraints = Constraints(maxWidth = with(density) { (width - 16.dp).roundToPx().coerceAtLeast(1) }))
+    return maxOf(64.dp, with(density) { title.size.height.toDp() + subtitle.size.height.toDp() } + 22.dp)
 }
 
 internal fun worldClockDigitalHeaderHeight(dial: Dp, details: Dp, showDetails: Boolean): Dp =
@@ -101,6 +103,9 @@ internal fun WorldClockHeader(
     detailsHeight: Dp = 100.dp,
     showDetails: Boolean = true,
     use24h: Boolean,
+    preview: WorldClockPreview? = null,
+    heldTime: Long? = null,
+    handSampleAt: Long? = null,
 ) {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val local = city.timeAt(now)
@@ -121,15 +126,20 @@ internal fun WorldClockHeader(
         Column(Modifier.fillMaxWidth().graphicsLayer { alpha = visibility.analogue; outsets = glowBounds; clip = false }
                 .then(if (visibility.analogue <= 0f) Modifier.clearAndSetSemantics {} else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                AnalogueWorldClock(city.zone, now, Modifier.size(dialSize * (1f - collapse)), active = visibility.analogue > 0f)
+                AnalogueWorldClock(city.zone, now, Modifier.size(dialSize * (1f - collapse)), active = visibility.analogue > 0f, preview = preview, heldTime = heldTime, handSampleAt = handSampleAt)
+
 
 
         }
-        if (showDetails) MechanicalText(city.city, style = WorldClockType.city(24.sp), color = foreground,
+        if (showDetails) Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth().offset {
-                val y = (dialSize + 32.dp) * (1f - collapse) + (digitalInk + 28.dp) * collapse
+                val y = (dialSize + 13.dp) * (1f - collapse) + (digitalInk + 12.dp) * collapse
                 IntOffset(0, with(headerDensity) { y.roundToPx() })
-            }, selectionKey = city.id, progressiveBlur = true)
+            },
+        ) {
+            WorldClockCityTitle(city, foreground)
+        }
         Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 8.dp + dialSize * .5f * (1f - collapse))
             .graphicsLayer { alpha = digitalAlpha }
             .then(if (digitalAlpha < .5f) Modifier.clearAndSetSemantics {} else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -146,8 +156,25 @@ internal fun WorldClockHeader(
 
             }
         }
-        if (showDetails) WorldClockSubtitle(description, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+        if (showDetails) WorldClockSubtitle(description, Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp))
     }
+    }
+}
+
+@Composable
+internal fun WorldClockCityTitle(city: WorldCity, color: Color, modifier: Modifier = Modifier) {
+    val style = WorldClockType.city(24.sp)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        val width = with(LocalDensity.current) { maxWidth.roundToPx() }
+        if (measurer.measure(city.city, style).size.width <= width) {
+            MechanicalText(city.city, style, color, Modifier.fillMaxWidth(),
+                selectionKey = city.id, progressiveBlur = true)
+        } else {
+            Text(city.city, Modifier.fillMaxWidth(), color = color, style = style,
+                textAlign = TextAlign.Center, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -167,7 +194,10 @@ internal fun WorldClockSubtitle(description: String, modifier: Modifier = Modifi
 }
 
 @Composable
-internal fun AnalogueWorldClock(zone: ZoneId, now: Long, modifier: Modifier, active: Boolean) {
+internal fun AnalogueWorldClock(
+    zone: ZoneId, now: Long, modifier: Modifier, active: Boolean,
+    preview: WorldClockPreview? = null, heldTime: Long? = null, handSampleAt: Long? = null,
+) {
     var motion by LocalClockHandMotion.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -181,17 +211,24 @@ internal fun AnalogueWorldClock(zone: ZoneId, now: Long, modifier: Modifier, act
             }
         }
     }
-    LaunchedEffect(zone) {
-        if (motion.zone != zone) {
+    LaunchedEffect(zone, preview) {
+        if (motion.zone != zone || motion.preview != preview) {
             val scale = android.provider.Settings.Global.getFloat(
                 context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             // Sample the exact last displayed positions and publish the new target/corrections
             // together. Canvas never sees a new zone with the previous zone's corrections.
-            motion = motion.retarget(zone, frameTime.longValue,
-                if (ValueAnimator.areAnimatorsEnabled()) (680 * scale).toLong() else 0L)
+            motion = motion.retarget(
+                zone, frameTime.longValue,
+                durationScale = if (ValueAnimator.areAnimatorsEnabled()) scale else 0f,
+                preview = preview,
+                displayedAt = if (motion.zone == zone && motion.preview != preview) {
+                    handSampleAt ?: frameTime.longValue
+                } else frameTime.longValue,
+            )
         }
     }
     val ink = MaterialTheme.colorScheme.onSurface
+    val previewMix by animateFloatAsState(if (preview != null) 1f else 0f, tween(260), label = "previewHandTreatment")
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
@@ -228,18 +265,21 @@ internal fun AnalogueWorldClock(zone: ZoneId, now: Long, modifier: Modifier, act
                 drawText(label, topLeft = p - Offset(label.size.width / 2f, label.size.height / 2f))
             }
         }
-        val instant = frameTime.longValue
-        val angles = motion.anglesAt(instant)
-        drawLine(ink, point(angles.first + 180f, r * .08f),
+        val wallTime = frameTime.longValue
+        val sampledTime = heldTime ?: handSampleAt?.takeIf { motion.preview != preview } ?: wallTime
+        val angles = motion.anglesAt(sampledTime)
+        val handColor = lerp(ink, accent, previewMix * .75f)
+        drawLine(handColor, point(angles.first + 180f, r * .08f),
             point(angles.first, r * .47f), 6.dp.toPx(), StrokeCap.Round)
-        drawLine(ink, point(angles.second + 180f, r * .09f),
+        drawLine(handColor, point(angles.second + 180f, r * .09f),
             point(angles.second, r * .68f), 4.dp.toPx(), StrokeCap.Round)
-        val t = Instant.ofEpochMilli(instant).atZone(zone)
-        val secondAngle = (t.second + t.nano / 1_000_000_000f) * 6f
-        val end = point(secondAngle, r * .84f)
-        val start = point(secondAngle + 180f, r * .14f)
-        for (width in listOf(9f, 5f)) drawLine(accent.copy(alpha = .045f), start, end, width.dp.toPx(), StrokeCap.Round)
-        drawLine(accent, start, end, 1.5.dp.toPx(), StrokeCap.Round)
+        val (secondAngle, secondAlpha) = motion.secondHandAt(sampledTime)
+        if (secondAlpha > 0f) {
+            val end = point(secondAngle, r * .84f)
+            val start = point(secondAngle + 180f, r * .14f)
+            for (width in listOf(9f, 5f)) drawLine(accent.copy(alpha = .045f * secondAlpha), start, end, width.dp.toPx(), StrokeCap.Round)
+            drawLine(accent, start, end, 1.5.dp.toPx(), StrokeCap.Round, alpha = secondAlpha)
+        }
         drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = .35f), Color.Transparent), center, 15.dp.toPx()), 15.dp.toPx())
         drawCircle(accent, 5.dp.toPx())
         drawCircle(ink, 2.dp.toPx())

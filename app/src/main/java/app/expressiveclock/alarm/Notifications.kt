@@ -1,6 +1,9 @@
 package app.expressiveclock.alarm
 
 import app.expressiveclock.data.formatTimerIncrement
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -148,7 +151,7 @@ object Notifications {
         } else {
             b.setUsesChronometer(false)
                 .setShowWhen(false)
-                .setContentText(sw.accumulated.clockFormat(withHours = true))
+                .setContentText("Paused · ${sw.accumulated.clockFormat(withHours = true)}")
         }
         postActivity(context, ID_STOPWATCH, b, sw.running)
     }
@@ -213,7 +216,22 @@ object Notifications {
         post(context, id, builder.build())
     }
 
+    // A snoozed or dismissed platform notification must never suppress a later timer.
+    internal fun timerCompletionId(timerId: Long): Int = 0x40000000 or (timerId.toInt() and 0x3fffffff)
+
+    internal fun hideTimerCompletion(context: Context, timerId: Long) {
+        NotificationManagerCompat.from(context).cancel(timerCompletionId(timerId))
+    }
+
+    internal fun showTimerCompletionFallback(context: Context, timer: ClockTimer, increment: Int) {
+        ensureChannels(context)
+        post(context, timerCompletionId(timer.id), AlarmService.timerNotification(context, timer, increment, ringing = false))
+    }
+
     private fun post(context: Context, id: Int, n: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return
         try { nm.notify(id, n) }

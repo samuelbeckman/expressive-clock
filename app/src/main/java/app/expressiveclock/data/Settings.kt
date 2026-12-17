@@ -17,6 +17,7 @@ data class ClockSettings(
     val theme: ThemeSettings = ThemeSettings(),
     val defaultStartupPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
     val hasCompletedInitialSetup: Boolean = false,
+    val keepStopwatchAwake: Boolean = false,
     val lastPrimaryPage: DefaultStartupPage = DefaultStartupPage.ALARMS,
 )
 
@@ -33,6 +34,8 @@ data class AlarmSettings(
 
 enum class AlarmVolumeRamp(val seconds: Int, val label: String) {
     OFF(0, "Off"),
+    FIVE_SECONDS(5, "5 seconds"),
+    TEN_SECONDS(10, "10 seconds"),
     SHORT(15, "15 seconds"),
     MEDIUM(30, "30 seconds"),
     LONG(60, "1 minute"),
@@ -54,8 +57,8 @@ data class TimerSettings(
     /** A `content://` ringtone URI, or null for the system default alarm sound. */
     val soundUri: String? = null,
     val vibrate: Boolean = true,
-    /** Presets are stored as total seconds, in the order shown on the timer page. */
-    val presets: List<Int> = DEFAULT_TIMER_PRESETS,
+    val keepScreenAwake: Boolean = false,
+    val presets: List<TimerPreset> = DEFAULT_TIMER_PRESETS,
     val incrementSeconds: Int = DEFAULT_TIMER_INCREMENT_SECONDS,
     val backgroundIncrementSeconds: Int = DEFAULT_BACKGROUND_TIMER_INCREMENT_SECONDS,
 )
@@ -81,12 +84,33 @@ internal fun formatTimerIncrement(seconds: Int): String {
     }
 }
 
-val DEFAULT_TIMER_PRESETS: List<Int> = listOf(60, 120, 300, 600)
+internal const val MAX_TIMER_PRESET_SECONDS = 359_999
+
+data class TimerPreset(
+    val seconds: Int,
+    val name: String = "",
+    val id: String = java.util.UUID.randomUUID().toString(),
+) {
+    init {
+        require(seconds in 1..MAX_TIMER_PRESET_SECONDS)
+    }
+}
+
+internal fun legacyTimerPresetId(index: Int): String = "legacy-$index"
+
+val DEFAULT_TIMER_PRESETS = listOf(60, 120, 300, 600).mapIndexed { index, seconds ->
+    TimerPreset(seconds, id = legacyTimerPresetId(index))
+}
 const val SILENT = "silent"
 
 fun formatPresetLabel(seconds: Int): String = when {
     seconds >= 3600 && seconds % 3600 == 0 -> "${seconds / 3600}h"
-    seconds >= 3600 -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
+    seconds >= 3600 -> buildString {
+        append("${seconds / 3600}h")
+        val minutes = seconds / 60 % 60
+        if (minutes != 0) append(" ${minutes}m")
+        if (seconds % 60 != 0) append(" ${seconds % 60}s")
+    }
     seconds >= 60 && seconds % 60 == 0 -> "${seconds / 60} min"
     seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
     else -> "${seconds}s"

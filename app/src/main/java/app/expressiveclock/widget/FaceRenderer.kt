@@ -77,7 +77,7 @@ object FaceRenderer {
         when (config.faceFill) {
             FaceFill.NONE -> Unit
             FaceFill.CONTAINER -> {
-                fill.color = colours.face
+                fill.color = withBackgroundOpacity(colours.face, config.backgroundOpacity)
                 canvas.drawPath(path, fill)
             }
         }

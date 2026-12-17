@@ -1,6 +1,8 @@
 package app.expressiveclock.ui
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
+import app.expressiveclock.ui.screens.PresetEditor
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.pager.HorizontalPager
@@ -53,13 +55,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBars
 import app.expressiveclock.ui.screens.SelectionToolbar
 import androidx.compose.ui.Alignment
@@ -73,12 +75,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.activity.compose.LocalActivity
+import android.view.WindowManager
+import android.os.SystemClock
+import app.expressiveclock.core.TimerState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.expressiveclock.alarm.Notifications
 import app.expressiveclock.core.Alarm
 import app.expressiveclock.core.WorldCity
-import app.expressiveclock.data.DefaultStartupPage
 import app.expressiveclock.data.order
 import app.expressiveclock.ui.screens.AlarmsScreen
 import app.expressiveclock.ui.screens.OnboardingScreen
@@ -105,7 +112,7 @@ private val DOCK_CLEARANCE = 20.dp
  * of every list tucked a little too far under the dock. There is nothing to notice and nothing to
  * fail; it just quietly looks wrong.
  */
-private val DOCK_RESERVE = DOCK_HEIGHT + DOCK_CLEARANCE + 12.dp
+internal val DOCK_RESERVE = DOCK_HEIGHT + DOCK_CLEARANCE + 12.dp
 
 internal val LocalAlarmCards24Hour = androidx.compose.runtime.staticCompositionLocalOf { false }
 
@@ -127,7 +134,12 @@ enum class Tab(val label: String, val icon: ImageVector, val key: String) {
  * Settings are always available from the top-right gear, regardless of which page is visible.
  */
 @Composable
-fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewModel = viewModel()) {
+fun ClockApp(
+    startTab: String? = null,
+    startRequestId: Long = 0L,
+    coldStart: Boolean = true,
+    vm: ClockViewModel = viewModel(),
+) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isSettingsLoaded by vm.isSettingsLoaded.collectAsStateWithLifecycle()
     val cities by vm.cities.collectAsStateWithLifecycle()
@@ -151,9 +163,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
             LocalAlarmCards24Hour provides remember24HourFormat(settings.alarms.hourFormat),
             app.expressiveclock.ui.screens.LocalWorldClockPresentation provides worldPresentation,
             app.expressiveclock.ui.screens.LocalClockHandMotion provides analogueMotion) {
-        val startupPage = if (settings.defaultStartupPage == DefaultStartupPage.LAST_USED)
-            settings.lastPrimaryPage else settings.defaultStartupPage
-        val defaultTab = Tab.entries.firstOrNull { it.key == startupPage.tabKey } ?: Tab.ALARMS
+        val defaultTab = initialClockTab(coldStart, settings.defaultStartupPage, settings.lastPrimaryPage)
 
         var tab by rememberSaveable { mutableStateOf<Tab?>(null) }
         var handledStartRequest by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -180,12 +190,52 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
         var alarmEditorCancelling by remember(startRequestId) { mutableStateOf(false) }
         var alarmEditorRequest by remember(startRequestId) { mutableIntStateOf(0) }
         var showNewAlarmPicker by remember(startRequestId) { mutableStateOf(false) }
+        var showNewTimerPreset by rememberSaveable(startRequestId) { mutableStateOf(false) }
+        var revealTimerPresetId by remember { mutableStateOf<String?>(null) }
         var showAddCitySheet by rememberSaveable(startRequestId) { mutableStateOf(false) }
         var selectedWorldCityId by rememberSaveable { mutableStateOf<String?>(null) }
         var alarmSelectionCount by remember(startRequestId) { mutableIntStateOf(0) }
         var clearSelectionSignal by remember { mutableIntStateOf(0) }
         var deleteClickSignal by remember { mutableIntStateOf(0) }
         var showSettings by rememberSaveable(startRequestId) { mutableStateOf(false) }
+        val activity = LocalActivity.current
+        val timerAlertScope = rememberCoroutineScope()
+        val timerPageVisible by rememberUpdatedState(activeTab == Tab.TIMERS && !showSettings && !showNewTimerPreset)
+        LifecycleResumeEffect(activity) {
+            val watcher = timerAlertScope.launch {
+                app.expressiveclock.alarm.AlarmService.ringingTimer.collect { id ->
+                    if (id != null && !timerPageVisible) activity?.startActivity(
+                        app.expressiveclock.alarm.TimerRingActivity.launchIntent(activity, id)
+                    )
+                }
+            }
+            onPauseOrDispose { watcher.cancel() }
+        }
+        val timerSession by vm.timer.collectAsStateWithLifecycle()
+        timerSession?.takeIf { it.state == TimerState.RUNNING }?.let { timer ->
+            LifecycleResumeEffect(timer.id, timer.deadlineElapsedMillis) {
+                // Keep the in-app countdown and ringer on the same elapsed-time deadline.
+                // AlarmManager remains responsible when the app isn't resumed.
+                val deadline = timerAlertScope.launch {
+                    delay((timer.deadlineElapsedMillis - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    vm.expireTimer(timer.id)
+                }
+                onPauseOrDispose { deadline.cancel() }
+            }
+        }
+        val stopwatchSession by vm.stopwatch.collectAsStateWithLifecycle()
+        val timerAwake = settings.timers.keepScreenAwake && activeTab == Tab.TIMERS &&
+            timerSession?.let {
+                it.state == TimerState.RUNNING && it.deadlineElapsedMillis > SystemClock.elapsedRealtime()
+            } == true
+        val stopwatchAwake = settings.keepStopwatchAwake && activeTab == Tab.STOPWATCH && stopwatchSession.running
+        val window = LocalActivity.current?.window
+        if (!showSettings && (timerAwake || stopwatchAwake) && window != null) {
+            LifecycleResumeEffect(window) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                onPauseOrDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            }
+        }
         val settingsProgress = remember(startRequestId) { Animatable(if (showSettings) 1f else 0f) }
         val settingsBackCard = remember(startRequestId) { PredictiveBackCard() }
         val scope = rememberCoroutineScope()
@@ -286,21 +336,6 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                                 }
                             },
                     ) {
-                val settingsToolbar: @Composable () -> Unit = {
-                    TopAppBar(
-                        title = {},
-                        actions = {
-                            IconButton(onClick = ::openSettings) {
-                                Icon(
-                                    Icons.Outlined.Settings,
-                                    contentDescription = "Settings",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                    )
-                }
                 Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
@@ -329,11 +364,20 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                             deleteDescription = if (activeTab == Tab.WORLD) "Delete selected locations" else "Delete selected alarms",
                         )
                     }
-                } else if (wideClockPages || activeTab != Tab.ALARMS) {
-                    settingsToolbar()
                 } else {
-                    // Reserve the standard inset for neighbouring pager pages during swipes.
-                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(64.dp))
+                    TopAppBar(
+                        title = {},
+                        actions = {
+                            IconButton(onClick = ::openSettings) {
+                                Icon(
+                                    Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    )
                 }
             },
         ) { padding ->
@@ -390,8 +434,8 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                 when (if (current == Tab.WORLD) Tab.ALARMS else current) {
                     Tab.ALARMS -> {
                         val alarms by vm.alarms.collectAsStateWithLifecycle()
-                        val alarmCards: @Composable (Modifier, Boolean, PaddingValues, (@Composable () -> Unit)?) -> Unit =
-                            { layout, single, insets, header ->
+                        val alarmCards: @Composable (Modifier, Boolean, PaddingValues) -> Unit =
+                            { layout, single, insets ->
                             AlarmsScreen(alarms = alarms, weekStart = settings.alarms.weekStart,
                                 showLabels = settings.alarms.showLabels,
                                 staggerEntranceToken = isPostOnboardingStaggerToken,
@@ -403,7 +447,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                                 onSelectionCountChange = { alarmSelectionCount = it },
                                 clearSelectionSignal = clearSelectionSignal, deleteClickSignal = deleteClickSignal,
                                 editingAlarm = editing.takeUnless { alarmEditorCancelling }, widePane = single,
-                                contentPadding = insets, modifier = layout, scrollingHeader = header)
+                                contentPadding = insets, modifier = layout)
                         }
                         if (wideClockPages) {
                             app.expressiveclock.ui.screens.WideClockPages(
@@ -415,7 +459,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                                 onShowLocalTime = { selectedWorldCityId = null },
                                 // Give the existing progressive edge blur room to taper the scrolling
                                 // cards before the pane boundary; keep the editor outside that layer.
-                                alarmContent = { alarmCards(it, true, PaddingValues(top = 8.dp, bottom = 64.dp), null) },
+                                alarmContent = { alarmCards(it, true, PaddingValues(top = 8.dp, bottom = 64.dp)) },
                                 showAlarmEditor = false,
                                 alarmEditor = {},
                                 modifier = Modifier.padding(body))
@@ -428,23 +472,21 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                                     onSelectCity = { selectedWorldCityId = it.id },
                                     onShowLocalTime = { selectedWorldCityId = null },
                                     bottomClearance = underDock,
+                                    horizontalContentInset = 16.dp,
                                     modifier = Modifier.padding(
-                                        start = body.calculateStartPadding(ld),
-                                        end = body.calculateEndPadding(ld),
-                                        top = body.calculateTopPadding(),
+                                        start = padding.calculateStartPadding(ld),
+                                        end = padding.calculateEndPadding(ld),
+                                        top = (body.calculateTopPadding() - 8.dp).coerceAtLeast(0.dp),
                                     ))
                                 else {
-                                    val selecting = alarmSelectionCount > 0
                                     alarmCards(
-                                        Modifier,
+                                        Modifier.padding(top = padding.calculateTopPadding()),
                                         false,
                                         PaddingValues(
                                             start = 16.dp + padding.calculateStartPadding(ld),
                                             end = 16.dp + padding.calculateEndPadding(ld),
-                                            top = if (selecting) padding.calculateTopPadding() else 0.dp,
                                             bottom = underDock,
                                         ),
-                                        if (selecting) null else settingsToolbar,
                                     )
                                 }
                             }
@@ -453,29 +495,28 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                     Tab.WORLD -> Unit // Routed to the clock content branch above.
 
                     Tab.TIMERS -> {
-                        val timer by vm.timer.collectAsStateWithLifecycle()
-                        // Only tick while a timer exists; the setting screen has nothing moving.
-                        val now by rememberElapsedTicker(active = timer != null)
+                        val timer = timerSession
+                        // Sample a fresh clock for the first frame of every new session.
+                        val now by androidx.compose.runtime.key(timer?.id) {
+                            rememberElapsedTicker(active = timer != null)
+                        }
                         TimersScreen(
                             timer = timer,
                             draft = vm.draftDuration,
                             nowElapsedMillis = now,
                             presets = settings.timers.presets,
+                            pageVisible = activeTab == Tab.TIMERS,
+                            revealPresetId = revealTimerPresetId,
+                            onPresetRevealed = { if (revealTimerPresetId == it) revealTimerPresetId = null },
                             incrementSeconds = settings.timers.incrementSeconds,
                             onDigit = vm::pressDigit,
                             onBackspace = vm::backspace,
                             onResetDraft = vm::resetTimerDraft,
-                            onPreset = vm::setTimerPreset,
-                            onEditPreset = { index, seconds ->
-                                vm.updateSettings { current ->
-                                    current.copy(timers = current.timers.copy(
-                                        presets = current.timers.presets.mapIndexed { presetIndex, value ->
-                                            if (presetIndex == index) seconds else value
-                                        },
-                                    ))
-                                }
+                            onPreset = vm::startTimerPreset,
+                            onPresetsChanged = { change ->
+                                vm.updateSettings { it.copy(timers = it.timers.copy(presets = change(it.timers.presets))) }
                             },
-                            onStart = { vm.startTimer() },
+                            onStart = vm::startTimer,
                             onPauseResume = { vm.pauseOrResumeTimer() },
                             onExtend = { vm.extendTimer() },
                             onCancel = { vm.cancelTimer() },
@@ -484,7 +525,7 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                     }
 
                     Tab.STOPWATCH -> {
-                        val sw by vm.stopwatch.collectAsStateWithLifecycle()
+                        val sw = stopwatchSession
                         val now by rememberElapsedTicker(active = sw.running)
                         StopwatchScreen(
                             stopwatch = sw,
@@ -502,8 +543,8 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
             // Scrollable takes the first down during an active scroll to catch a fling.
             // A dock-driven arrival at Stopwatch must let that down reach its controls.
             val arrivingAtStopwatch = pagerNavigationTarget == Tab.STOPWATCH.ordinal
-            val pageGesturesEnabled = !arrivingAtStopwatch && !showSettings && !showAddCitySheet && !showNewAlarmPicker && editing == null &&
-                alarmSelectionCount == 0 && worldPresentation.deletionSelection.value.isEmpty()
+            val pageGesturesEnabled = !arrivingAtStopwatch && !showSettings && !showAddCitySheet && !showNewAlarmPicker && !showNewTimerPreset && editing == null &&
+                alarmSelectionCount == 0 && worldPresentation.deletionSelection.value.isEmpty() && !worldPresentation.timelineTouchActive && !worldPresentation.cityGestureActive
             // The shared clock is a sibling of the pager. Route unconsumed horizontal
             // drags through the same state so its new tap target cannot block page swipes.
             Box(Modifier.fillMaxSize().scrollable(pagerState, Orientation.Horizontal,
@@ -555,10 +596,20 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                     pagerNavigationRequest++
                     tab = it
                 },
-                // Timer and Stopwatch retain their existing in-content actions.
-                showAdd = dockTab == Tab.ALARMS || dockTab == Tab.WORLD,
-                addLabel = if (dockTab == Tab.WORLD) "Add Location" else "Add alarm",
-                onAdd = { if (dockTab == Tab.WORLD) showAddCitySheet = true else showNewAlarmPicker = true },
+                showAdd = dockTab != Tab.STOPWATCH,
+                addLabel = when (dockTab) {
+                    Tab.WORLD -> "Add Location"
+                    Tab.TIMERS -> "Add timer preset"
+                    else -> "Add alarm"
+                },
+                onAdd = {
+                    when (dockTab) {
+                        Tab.ALARMS -> showNewAlarmPicker = true
+                        Tab.WORLD -> showAddCitySheet = true
+                        Tab.TIMERS -> showNewTimerPreset = true
+                        Tab.STOPWATCH -> Unit
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -614,6 +665,14 @@ fun ClockApp(startTab: String? = null, startRequestId: Long = 0L, vm: ClockViewM
                 onDismiss = { showNewAlarmPicker = false },
                 onSave = { alarm -> saveWithConfirmation(alarm) { showNewAlarmPicker = false } },
             )
+        }
+
+        if (showNewTimerPreset) {
+            PresetEditor(preset = null, onDismiss = { showNewTimerPreset = false }) { preset ->
+                if (timerSession == null) revealTimerPresetId = preset.id
+                vm.updateSettings { it.copy(timers = it.timers.copy(presets = it.timers.presets + preset)) }
+                showNewTimerPreset = false
+            }
         }
 
         if (showAddCitySheet) {

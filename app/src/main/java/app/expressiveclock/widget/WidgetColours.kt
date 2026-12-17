@@ -111,3 +111,6 @@ object WidgetColours {
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 }
+
+internal fun withBackgroundOpacity(color: Int, opacity: Int): Int =
+    (color and 0x00ffffff) or (((color ushr 24) * opacity.coerceIn(0, 100) + 50) / 100 shl 24)

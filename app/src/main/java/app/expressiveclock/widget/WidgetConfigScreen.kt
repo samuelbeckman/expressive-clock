@@ -30,6 +30,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -320,7 +322,8 @@ fun WidgetConfigScreen(
                 label = "previewTransition",
             ) { targetType ->
                 if (targetType == WidgetType.DIGITAL) {
-                    DigitalPreview(config, settings, Modifier.padding(horizontal = 24.dp))
+                    if (config.worldZone != null) WorldWidgetPreview(config, settings)
+                    else DigitalPreview(config, settings, Modifier.padding(horizontal = 24.dp))
                 } else {
                     AnalogPreview(config, settings, Modifier.padding(horizontal = 24.dp))
                 }
@@ -338,6 +341,18 @@ fun WidgetConfigScreen(
                     .verticalScroll(mainScrollState),
             ) {
                 Spacer(Modifier.height(16.dp))
+                Column(Modifier.padding(horizontal = 24.dp)) {
+                    PortableWidgetStyles(config.type) { config = it }
+                    Text("Background opacity · ${config.backgroundOpacity}%")
+                    androidx.compose.material3.Slider(
+                        value = config.backgroundOpacity.toFloat(),
+                        onValueChange = { config = config.copy(backgroundOpacity = it.roundToInt()) },
+                        valueRange = 0f..100f,
+                    )
+                    if (config.type == WidgetType.DIGITAL) {
+                        WidgetLocationControl(config) { config = it }
+                    }
+                }
                 AnimatedContent(
                     targetState = config.type,
                     transitionSpec = {
@@ -346,7 +361,19 @@ fun WidgetConfigScreen(
                     label = "controlsTransition",
                 ) { targetType ->
                     if (targetType == WidgetType.DIGITAL) {
-                        DigitalControls(config, settings, mainScrollState) { updated -> config = updated }
+                        if (config.worldZone == null) {
+                            DigitalControls(config, settings, mainScrollState) { updated -> config = updated }
+                        } else {
+                            Column {
+                                SectionHeader("Background")
+                                OptionGroupSimple(
+                                    value = config.digitalBackground,
+                                    options = DigitalBackground.entries,
+                                    optionLabel = { it.label },
+                                    onSelect = { config = config.copy(digitalBackground = it) },
+                                )
+                            }
+                        }
                     } else {
                         AnalogControls(config, settings) { updated -> config = updated }
                     }
@@ -1294,7 +1321,7 @@ private fun DigitalPreview(
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = when (config.digitalBackground) {
-                DigitalBackground.FILLED -> faceColor
+                DigitalBackground.FILLED -> faceColor.copy(alpha = faceColor.alpha * config.backgroundOpacity / 100f)
                 else -> Color.Transparent
             },
             border = if (config.digitalBackground == DigitalBackground.OUTLINED) {
@@ -1807,4 +1834,98 @@ private fun rememberWallpaperBitmap(): ImageBitmap? {
             null
         }
     }
+}
+
+
+@Composable
+private fun WidgetLocationControl(config: WidgetConfig, onChange: (WidgetConfig) -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { app.expressiveclock.data.ClockStore(context) }
+    val cities by store.cities.collectAsStateWithLifecycle(initialValue = emptyList())
+    var choosing by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    fun select(city: app.expressiveclock.core.WorldCity?) {
+        onChange(config.copy(worldZone = city?.zone?.id, worldCity = city?.city))
+        searching = false
+        choosing = false
+    }
+    androidx.compose.material3.TextButton(onClick = { choosing = true }) {
+        Text("Location · ${config.worldCity ?: "Device time"}")
+    }
+    if (choosing) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text("Widget location") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                androidx.compose.material3.TextButton(onClick = { select(null) }) { Text("Device time") }
+                cities.forEach { city ->
+                    androidx.compose.material3.TextButton(onClick = { select(city) }) { Text(city.city) }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { choosing = false; searching = true }) {
+                Text("Search locations")
+            }
+        },
+    )
+    if (searching) app.expressiveclock.ui.sheets.AddCitySheet(
+        existing = emptyList(), nowUtcMillis = System.currentTimeMillis(),
+        onAdd = ::select, onDismiss = { searching = false },
+    )
+}
+
+
+@Composable
+private fun WorldWidgetPreview(config: WidgetConfig, settings: ClockSettings) {
+    val context = LocalContext.current
+    val colours = WidgetColours.resolve(context, config, settings)
+    val use24h = app.expressiveclock.ui.remember24HourFormat(settings.world.hourFormat)
+    val now by app.expressiveclock.ui.rememberWallTicker()
+    val zone = java.time.ZoneId.of(config.worldZone)
+    val time = java.time.Instant.ofEpochMilli(now).atZone(zone).format(
+        java.time.format.DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm a")
+    )
+    Surface(
+        modifier = Modifier.padding(horizontal = 24.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = if (config.digitalBackground == DigitalBackground.FILLED)
+            Color(withBackgroundOpacity(colours.face, config.backgroundOpacity)) else Color.Transparent,
+        border = if (config.digitalBackground == DigitalBackground.OUTLINED)
+            BorderStroke(3.dp, Color(colours.outline)) else null,
+    ) {
+        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(time, style = MaterialTheme.typography.headlineLarge, color = Color(config.digitalHourColor?.toInt() ?: colours.onFace))
+            Text(config.worldCity.orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                color = Color(config.digitalDateColor?.toInt() ?: colours.onFace), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun PortableWidgetStyles(type: WidgetType, onSelect: (WidgetConfig) -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { app.expressiveclock.data.ClockStore(context) }
+    val stored by store.portableWidgetStyles.collectAsStateWithLifecycle(initialValue = emptyList())
+    val styles = stored.filter { it.type == type }
+    var open by remember { mutableStateOf(false) }
+    if (styles.isNotEmpty()) androidx.compose.material3.TextButton(onClick = { open = true }) {
+        Text("Imported styles")
+    }
+    if (open) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Imported styles") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                styles.forEachIndexed { index, style ->
+                    androidx.compose.material3.TextButton(onClick = { onSelect(style); open = false }) {
+                        val detail = style.worldCity ?: if (style.type == WidgetType.DIGITAL)
+                            style.digitalLayout.label else style.shape.label
+                        Text("${index + 1}. $detail · ${style.backgroundOpacity}% background")
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { open = false }) { Text("Close") } },
+    )
 }

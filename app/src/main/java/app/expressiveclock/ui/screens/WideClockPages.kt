@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.expressiveclock.core.WorldCity
 import app.expressiveclock.ui.WorldClockDigitalReadout
-import app.expressiveclock.ui.MechanicalText
 import app.expressiveclock.ui.remember24HourFormat
 import app.expressiveclock.data.HourFormat
 import app.expressiveclock.ui.rememberWallTicker
@@ -66,6 +65,8 @@ internal fun WideClockPages(
     var toggleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val now by rememberWallTicker()
+    val preview = if (worldSelected) presentation.preview else null
+    val worldNow = if (worldSelected) presentation.displayTime(now) else now
     val local = prettify(ZoneId.systemDefault().id).copy(region = "Local Time")
     val selected = cities.firstOrNull { it.id == selectedCityId } ?: local
     val clockCity = if (worldSelected) selected else local
@@ -128,11 +129,15 @@ internal fun WideClockPages(
             }
             .inactiveClockPane(!worldSelected), contentAlignment = Alignment.Center) {
             androidx.compose.runtime.CompositionLocalProvider(LocalWorldHourFormat provides worldHourFormat) {
-                SavedLocationGrid(cities = cities, localCity = local,
-                    onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId,
-                    nowUtcMillis = now, onSelectCity = onSelectCity,
-                    state = LocalWorldClockPresentation.current.grid,
-                    entranceVisible = worldSelected, centreShortContent = true, modifier = Modifier.fillMaxSize())
+                WorldClockGridWithLookAhead(use24h, Modifier.fillMaxSize()) { topClearance ->
+                    SavedLocationGrid(
+                        cities = cities, localCity = local,
+                        onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId, nowUtcMillis = worldNow,
+                        onSelectCity = onSelectCity, state = presentation.grid,
+                        entranceVisible = worldSelected, centreShortContent = true,
+                        modifier = Modifier.fillMaxSize(), topClearance = topClearance, overlayHeight = topClearance,
+                    )
+                }
             }
         }
         // No AnimatedContent or keys around the clock: the hands and second-hand frame source
@@ -163,8 +168,10 @@ internal fun WideClockPages(
                         androidx.compose.animation.core.animate(start, if (start < .5f) 1f else 0f, animationSpec = tween(260)) { value, _ -> presentation.collapse.floatValue = value }
                     }
                 } else Modifier), contentAlignment = Alignment.Center) {
-                WorldClockHeader(clockCity, now, dial,
-                    presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), showDetails = false, use24h = use24h)
+                WorldClockHeader(clockCity, worldNow, dial,
+                    presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), showDetails = false, use24h = use24h, preview = preview,
+                    heldTime = if (worldSelected) presentation.scrubAnchor else null,
+                    handSampleAt = if (worldSelected) presentation.handSampleAt else null)
             }
 
             Box(Modifier.offset {
@@ -179,9 +186,8 @@ internal fun WideClockPages(
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (world) {
-                            MechanicalText(selected.city, WorldClockType.city(24.sp), scheme.onSurface,
-                                modifier = Modifier.fillMaxWidth(), selectionKey = selected.id, progressiveBlur = true)
-                            val description = selected.timeAt(now).format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))
+                            WorldClockCityTitle(selected, scheme.onSurface)
+                            val description = selected.timeAt(worldNow).format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))
                             WorldClockSubtitle(description)
                         } else {
                             val localTime = local.timeAt(now)
