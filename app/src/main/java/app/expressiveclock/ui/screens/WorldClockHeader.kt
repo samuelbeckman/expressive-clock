@@ -120,7 +120,7 @@ internal fun WorldClockHeader(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val digitalInk = app.expressiveclock.ui.timerReadoutGeometry(
         (maxWidth - if (use24h) 0.dp else 32.dp).coerceAtLeast(1.dp) * app.expressiveclock.ui.WORLD_CLOCK_READOUT_WIDTH_FRACTION, "00:00:00").capHeight
-    val digitalHeight = if (showDetails) digitalInk + detailsHeight + 8.dp
+    val digitalHeight = if (showDetails) digitalInk + detailsHeight + 20.dp
         else worldClockDigitalHeaderHeight(dialSize, detailsHeight, false)
     Box(Modifier.fillMaxWidth().height(analogueHeight * (1f - collapse) + digitalHeight * collapse)) {
         Column(Modifier.fillMaxWidth().graphicsLayer { alpha = visibility.analogue; outsets = glowBounds; clip = false }
@@ -134,7 +134,7 @@ internal fun WorldClockHeader(
         if (showDetails) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth().offset {
-                val y = (dialSize + 13.dp) * (1f - collapse) + (digitalInk + 12.dp) * collapse
+                val y = (dialSize + 13.dp) * (1f - collapse) + (digitalInk + 24.dp) * collapse
                 IntOffset(0, with(headerDensity) { y.roundToPx() })
             },
         ) {

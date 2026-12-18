@@ -24,6 +24,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import app.expressiveclock.core.withAddedSeconds
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -37,6 +38,7 @@ private suspend fun Context.unlockedPrefs(): DataStore<Preferences> {
     return prefsDelegate
 }
 private const val TIMER_PRESET_SCHEMA_VERSION = 3
+private val lastPrimaryPageKey = stringPreferencesKey("lastPrimaryPage")
 
 /**
  * Everything that has to survive the process.
@@ -62,14 +64,16 @@ class ClockStore(private val context: Context) {
     }
 
     val settings: Flow<ClockSettings> = preferences.map { it.toSettings() }
-    val alarms: Flow<List<Alarm>> = preferences.map { p ->
-        p[KEY_ALARMS]?.let(::parseAlarms) ?: SEED_ALARMS
-    }
-    val cities: Flow<List<WorldCity>> = preferences.map { p ->
-        p[KEY_CITIES]?.let(::parseCities) ?: SEED_CITIES
-    }
-    val timer: Flow<ClockTimer?> = preferences.map { p -> p[KEY_TIMER]?.let(::parseTimer) }
-    val stopwatch: Flow<Stopwatch> = preferences.map { it.toStopwatch() }
+    // DataStore emits the entire preference file, including after a tab selection.
+    // Decode a session or list only when its stored value actually changes.
+    val alarms: Flow<List<Alarm>> = preferences.map { it[KEY_ALARMS] }.distinctUntilChanged()
+        .map { it?.let(::parseAlarms) ?: SEED_ALARMS }
+    val cities: Flow<List<WorldCity>> = preferences.map { it[KEY_CITIES] }.distinctUntilChanged()
+        .map { it?.let(::parseCities) ?: SEED_CITIES }
+    val timer: Flow<ClockTimer?> = preferences.map { it[KEY_TIMER] }.distinctUntilChanged()
+        .map { it?.let(::parseTimer) }
+    val stopwatch: Flow<Stopwatch> = preferences.map { it[KEY_STOPWATCH] }.distinctUntilChanged()
+        .map { it?.let(::parseStopwatch) ?: Stopwatch() }
 
     internal suspend fun startupState(): Pair<ClockSettings, Stopwatch> {
         val snapshot = preferences.first()
@@ -194,6 +198,10 @@ class ClockStore(private val context: Context) {
 
     suspend fun update(block: (ClockSettings) -> ClockSettings) {
         context.unlockedPrefs().edit { p -> p.writeSettings(block(p.toSettings())) }
+    }
+
+    internal suspend fun rememberPrimaryPage(page: DefaultStartupPage) {
+        context.unlockedPrefs().edit { it[lastPrimaryPageKey] = page.name }
     }
 
     internal val portableWidgetStyles: Flow<List<WidgetConfig>> = preferences.map { snapshot ->
@@ -377,7 +385,7 @@ internal fun Preferences.toSettings() = ClockSettings(
         overlayHeightOffset = this[intPreferencesKey("overlayHeightOffset")] ?: FACTORY_OVERLAY_HEIGHT_OFFSET,
     ),
     defaultStartupPage = enumOr(this[stringPreferencesKey("defaultStartupPage")], DefaultStartupPage.ALARMS),
-    lastPrimaryPage = DefaultStartupPage.fromName(this[stringPreferencesKey("lastPrimaryPage")])
+    lastPrimaryPage = DefaultStartupPage.fromName(this[lastPrimaryPageKey])
         .takeUnless { it == DefaultStartupPage.LAST_USED } ?: DefaultStartupPage.ALARMS,
     hasCompletedInitialSetup = this[booleanPreferencesKey("hasCompletedInitialSetup")] ?: false,
 )
@@ -427,7 +435,7 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.writeSetting
         this[stringPreferencesKey("island_${profile.name}_expanded")] = value.expandedPosition.name
     }
     this[stringPreferencesKey("defaultStartupPage")] = s.defaultStartupPage.name
-    this[stringPreferencesKey("lastPrimaryPage")] = s.lastPrimaryPage.name
+    this[lastPrimaryPageKey] = s.lastPrimaryPage.name
     this[booleanPreferencesKey("hasCompletedInitialSetup")] = s.hasCompletedInitialSetup
 }
 

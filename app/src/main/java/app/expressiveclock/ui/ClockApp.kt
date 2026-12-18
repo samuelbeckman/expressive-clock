@@ -24,6 +24,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -71,6 +72,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -159,8 +161,10 @@ fun ClockApp(
         mutableStateOf(app.expressiveclock.ui.screens.ClockHandMotion(java.time.ZoneId.systemDefault()))
     }
     ClockTheme(settings.theme) {
+        val systemUse24h = rememberSystem24HourFormat()
         CompositionLocalProvider(LocalAppWindowSizeInfo provides windowSizeInfo,
-            LocalAlarmCards24Hour provides remember24HourFormat(settings.alarms.hourFormat),
+            LocalSystem24HourFormat provides systemUse24h,
+            LocalAlarmCards24Hour provides settings.alarms.hourFormat.uses24HourTime(systemUse24h),
             app.expressiveclock.ui.screens.LocalWorldClockPresentation provides worldPresentation,
             app.expressiveclock.ui.screens.LocalClockHandMotion provides analogueMotion) {
         val defaultTab = initialClockTab(coldStart, settings.defaultStartupPage, settings.lastPrimaryPage)
@@ -190,6 +194,13 @@ fun ClockApp(
         var alarmEditorCancelling by remember(startRequestId) { mutableStateOf(false) }
         var alarmEditorRequest by remember(startRequestId) { mutableIntStateOf(0) }
         var showNewAlarmPicker by remember(startRequestId) { mutableStateOf(false) }
+        var revealAlarmId by remember { mutableStateOf<Long?>(null) }
+        var alarmsAtPickerOpen by remember(startRequestId) { mutableStateOf(emptySet<Long>()) }
+        var newAlarmConfirmation by remember(startRequestId) { mutableStateOf<Alarm?>(null) }
+        fun openNewAlarmPicker() {
+            alarmsAtPickerOpen = vm.alarms.value.mapTo(mutableSetOf()) { it.id }
+            showNewAlarmPicker = true
+        }
         var showNewTimerPreset by rememberSaveable(startRequestId) { mutableStateOf(false) }
         var revealTimerPresetId by remember { mutableStateOf<String?>(null) }
         var showAddCitySheet by rememberSaveable(startRequestId) { mutableStateOf(false) }
@@ -280,7 +291,11 @@ fun ClockApp(
             }
         }
         fun saveWithConfirmation(draft: Alarm, onAccepted: () -> Unit) {
-            vm.saveAlarm(draft, onSaved = { saved -> confirmAlarm(saved); onAccepted() },
+            vm.saveAlarm(draft, onSaved = { saved ->
+                if (draft.id == 0L) revealAlarmId = saved.id
+                if (showNewAlarmPicker) newAlarmConfirmation = saved else confirmAlarm(saved)
+                onAccepted()
+            },
                 onInvalid = { editing = it; showNewAlarmPicker = false; alarmEditorRequest++ })
         }
 
@@ -403,6 +418,7 @@ fun ClockApp(
             val pagerState = rememberPagerState(initialPage = activeTab.ordinal, pageCount = { Tab.entries.size })
             var pagerNavigationTarget by remember { mutableStateOf<Int?>(null) }
             var pagerNavigationRequest by remember { mutableIntStateOf(0) }
+            var settledDockTab by remember { mutableStateOf(activeTab) }
             LaunchedEffect(activeTab, pagerNavigationRequest) {
                 val destination = activeTab.ordinal
                 pagerNavigationTarget = destination
@@ -411,8 +427,20 @@ fun ClockApp(
                 val request = pagerNavigationRequest
                 try {
                     if (pagerState.currentPage != destination || pagerState.currentPageOffsetFraction != 0f) {
-                        pagerState.animateScrollToPage(destination,
-                            animationSpec = spring(stiffness = 380f, dampingRatio = .86f))
+                        // All four pages are retained. Scroll through the actual distance
+                        // instead of pre-jumping before a long trip across the dock.
+                        with(pagerState) {
+                            scroll {
+                                updateTargetPage(destination)
+                                val pages = getOffsetDistanceInPages(destination)
+                                val distance = pages * (layoutInfo.pageSize + layoutInfo.pageSpacing)
+                                val duration = 220 + (kotlin.math.abs(pages) * 45f).toInt()
+                                var consumed = 0f
+                                animate(0f, distance, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { value, _ ->
+                                    consumed += scrollBy(value - consumed)
+                                }
+                            }
+                        }
                     }
                 } finally {
                     // A user drag can cancel the animation. Release that request,
@@ -421,11 +449,15 @@ fun ClockApp(
                 }
             }
 
+            val latestStartRequestId by rememberUpdatedState(startRequestId)
             LaunchedEffect(pagerState) {
                 snapshotFlow { Triple(pagerState.settledPage, pagerNavigationTarget, pagerState.isScrollInProgress) }
                     .distinctUntilChanged().drop(1).collect { (page, requested, scrolling) ->
                         // Intermediate programmatic settlements must not overwrite a newer tap.
-                        if (requested == null && !scrolling) tab = Tab.entries[page]
+                        if (handledStartRequest == latestStartRequestId && requested == null && !scrolling) {
+                            settledDockTab = Tab.entries[page]
+                            tab = settledDockTab
+                        }
                     }
             }
             // The same retained pager serves compact and wide layouts. Each wide clock
@@ -436,13 +468,17 @@ fun ClockApp(
                         val alarms by vm.alarms.collectAsStateWithLifecycle()
                         val alarmCards: @Composable (Modifier, Boolean, PaddingValues) -> Unit =
                             { layout, single, insets ->
-                            AlarmsScreen(alarms = alarms, weekStart = settings.alarms.weekStart,
+                            // Persist immediately, then introduce the saved card after the sheet closes.
+                            val visibleAlarms = if (showNewAlarmPicker) alarms.filter { it.id in alarmsAtPickerOpen } else alarms
+                            AlarmsScreen(alarms = visibleAlarms, weekStart = settings.alarms.weekStart,
                                 showLabels = settings.alarms.showLabels,
                                 staggerEntranceToken = isPostOnboardingStaggerToken,
                                 onStaggerConsumed = { isPostOnboardingStaggerToken = 0 },
                                 onToggle = { vm.toggleAlarm(it, ::confirmAlarm, onInvalid = { rejected -> editing = rejected; alarmEditorRequest++ }) },
                                 onEdit = { alarmEditorCancelling = false; editing = it },
-                                onAddAlarm = { showNewAlarmPicker = true },
+                                onAddAlarm = ::openNewAlarmPicker,
+                                revealAlarmId = revealAlarmId.takeIf { current == Tab.ALARMS && !showNewAlarmPicker && editing == null },
+                                onAlarmRevealed = { if (revealAlarmId == it) revealAlarmId = null },
                                 onDeleteAlarms = { vm.deleteAlarms(it) },
                                 onSelectionCountChange = { alarmSelectionCount = it },
                                 clearSelectionSignal = clearSelectionSignal, deleteClickSignal = deleteClickSignal,
@@ -457,12 +493,17 @@ fun ClockApp(
                                 cities = cities, selectedCityId = selectedWorldCityId,
                                 onSelectCity = { selectedWorldCityId = it.id },
                                 onShowLocalTime = { selectedWorldCityId = null },
-                                // Give the existing progressive edge blur room to taper the scrolling
-                                // cards before the pane boundary; keep the editor outside that layer.
-                                alarmContent = { alarmCards(it, true, PaddingValues(top = 8.dp, bottom = 64.dp)) },
+                                paneInsets = edgeToEdge,
+                                alarmContent = { alarmCards(it, true, PaddingValues(
+                                    top = edgeToEdge.calculateTopPadding() + 8.dp,
+                                    bottom = underDock,
+                                )) },
                                 showAlarmEditor = false,
                                 alarmEditor = {},
-                                modifier = Modifier.padding(body))
+                                modifier = Modifier.padding(
+                                    start = body.calculateStartPadding(ld),
+                                    end = body.calculateEndPadding(ld),
+                                ))
                         } else {
                             val phoneTab = current
                             androidx.compose.runtime.key(phoneTab) {
@@ -480,11 +521,12 @@ fun ClockApp(
                                     ))
                                 else {
                                     alarmCards(
-                                        Modifier.padding(top = padding.calculateTopPadding()),
+                                        Modifier,
                                         false,
                                         PaddingValues(
                                             start = 16.dp + padding.calculateStartPadding(ld),
                                             end = 16.dp + padding.calculateEndPadding(ld),
+                                            top = padding.calculateTopPadding(),
                                             bottom = underDock,
                                         ),
                                     )
@@ -505,7 +547,7 @@ fun ClockApp(
                             draft = vm.draftDuration,
                             nowElapsedMillis = now,
                             presets = settings.timers.presets,
-                            pageVisible = activeTab == Tab.TIMERS,
+                            pageVisible = timerPageVisible,
                             revealPresetId = revealTimerPresetId,
                             onPresetRevealed = { if (revealTimerPresetId == it) revealTimerPresetId = null },
                             incrementSeconds = settings.timers.incrementSeconds,
@@ -548,26 +590,49 @@ fun ClockApp(
                 alarmSelectionCount == 0 && worldPresentation.deletionSelection.value.isEmpty() && !worldPresentation.timelineTouchActive && !worldPresentation.cityGestureActive
             // The shared clock is a sibling of the pager. Route unconsumed horizontal
             // drags through the same state so its new tap target cannot block page swipes.
-            Box(Modifier.fillMaxSize().scrollable(pagerState, Orientation.Horizontal,
-                enabled = pageGesturesEnabled, reverseDirection = ld == androidx.compose.ui.unit.LayoutDirection.Ltr,
+            val wideLookAheadGlow = remember { app.expressiveclock.ui.screens.LookAheadGlow() }
+            val colors = MaterialTheme.colorScheme
+            val lookAheadProgress = remember(pagerState) {
+                {
+                    val worldPage = Tab.WORLD.ordinal
+                    val target = pagerNavigationTarget
+                    if (target != null && target != worldPage && pagerState.settledPage != worldPage) {
+                        // Direct navigation can cross World Clock without visiting it.
+                        0f
+                    } else {
+                        val page = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                        (1f - kotlin.math.abs(page - worldPage)).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            val glowLayer = if (wideClockPages) {
+                wideLookAheadGlow.behindContent(colors.primary, colors.surface.luminance() < .5f, lookAheadProgress)
+            } else Modifier
+            Box(Modifier.fillMaxSize().then(glowLayer).scrollable(pagerState, Orientation.Horizontal,
+                enabled = wideClockPages && pageGesturesEnabled, reverseDirection = ld == androidx.compose.ui.unit.LayoutDirection.Ltr,
                 flingBehavior = PagerDefaults.flingBehavior(pagerState,
-                    snapAnimationSpec = spring(stiffness = 380f, dampingRatio = .86f)))) {
+                    snapAnimationSpec = spring(stiffness = 380f, dampingRatio = 1f)))) {
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = Tab.entries.size - 1,
                 key = { Tab.entries[it].key },
                 userScrollEnabled = pageGesturesEnabled,
                 flingBehavior = PagerDefaults.flingBehavior(pagerState,
-                    snapAnimationSpec = spring(stiffness = 380f, dampingRatio = .86f)),
+                    snapAnimationSpec = spring(stiffness = 380f, dampingRatio = 1f)),
                 modifier = Modifier.fillMaxSize(),
             ) { pageContent(Tab.entries[it]) }
 
             if (wideClockPages) {
                 // A single clock stays mounted across both clock destinations. Its host
                 // leaves with World Clock only when navigating onwards to Timer.
+                val directToAlarms = pagerNavigationTarget == Tab.ALARMS.ordinal &&
+                    pagerState.settledPage >= Tab.TIMERS.ordinal
                 app.expressiveclock.ui.screens.WideClockPages(
-                    worldSelected = pagerState.currentPage >= Tab.WORLD.ordinal,
+                    worldSelected = !directToAlarms && pagerState.currentPage >= Tab.WORLD.ordinal,
                     clockOnly = true,
+                    alarmDetailsOnly = directToAlarms,
+                    lookAheadGlow = wideLookAheadGlow,
+                    lookAheadProgress = lookAheadProgress,
                     worldHourFormat = settings.world.hourFormat,
                     clockProgress = { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f) },
                     cities = cities, selectedCityId = selectedWorldCityId,
@@ -597,15 +662,15 @@ fun ClockApp(
                     pagerNavigationRequest++
                     tab = it
                 },
-                showAdd = dockTab != Tab.STOPWATCH,
-                addLabel = when (dockTab) {
+                showAdd = settledDockTab != Tab.STOPWATCH,
+                addLabel = when (settledDockTab) {
                     Tab.WORLD -> "Add Location"
                     Tab.TIMERS -> "Add timer preset"
                     else -> "Add alarm"
                 },
                 onAdd = {
-                    when (dockTab) {
-                        Tab.ALARMS -> showNewAlarmPicker = true
+                    when (settledDockTab) {
+                        Tab.ALARMS -> openNewAlarmPicker()
                         Tab.WORLD -> showAddCitySheet = true
                         Tab.TIMERS -> showNewTimerPreset = true
                         Tab.STOPWATCH -> Unit
@@ -663,8 +728,12 @@ fun ClockApp(
             NewAlarmPickerSheet(
                 initial = vm.blankAlarm(),
                 weekStart = settings.alarms.weekStart,
-                onDismiss = { showNewAlarmPicker = false },
-                onSave = { alarm -> saveWithConfirmation(alarm) { showNewAlarmPicker = false } },
+                onDismiss = {
+                    showNewAlarmPicker = false
+                    newAlarmConfirmation?.let(::confirmAlarm)
+                    newAlarmConfirmation = null
+                },
+                onSave = { alarm, onSaved -> saveWithConfirmation(alarm, onSaved) },
             )
         }
 
@@ -672,7 +741,6 @@ fun ClockApp(
             PresetEditor(preset = null, onDismiss = { showNewTimerPreset = false }) { preset ->
                 if (timerSession == null) revealTimerPresetId = preset.id
                 vm.updateSettings { it.copy(timers = it.timers.copy(presets = it.timers.presets + preset)) }
-                showNewTimerPreset = false
             }
         }
 

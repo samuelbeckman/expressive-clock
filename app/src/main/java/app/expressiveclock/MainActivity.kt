@@ -48,8 +48,12 @@ class MainActivity : ComponentActivity() {
         applyClockOrientationPolicy()
         startTab = intent?.getStringExtra(Notifications.EXTRA_TAB)
         navigationRequestId = savedInstanceState?.getLong("navigationRequestId") ?: 0L
-        val coldStart = !hasOpenedClock && savedInstanceState == null
-        hasOpenedClock = true
+        val coldStart = savedInstanceState == null
+        // Android normally backgrounds a launcher-root activity on Back. End this
+        // visit so reopening after Back applies the configured startup destination.
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = finish()
+        })
         // ClockTheme applies system-bar icon contrast once the effective theme is known.
         setContent { ClockApp(startTab = startTab, startRequestId = navigationRequestId, coldStart = coldStart) }
     }
@@ -74,8 +78,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        // Activity creation also happens in a running process after its previous task closed.
-        private var hasOpenedClock = false
         internal var isClockResumed = false
             private set
     }

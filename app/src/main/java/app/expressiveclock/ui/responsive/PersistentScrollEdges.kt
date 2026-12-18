@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.expressiveclock.ui.progressiveFalloffs
 import app.expressiveclock.ui.DockFalloffRadius
-import app.expressiveclock.ui.DockFalloffRamp
 import app.expressiveclock.ui.dockFalloffBand
 
 // A scroll body may position its footer lower than its natural content height.
@@ -34,7 +33,7 @@ internal fun Modifier.persistentScrollEdges(
     preserveBackdrop: Boolean = false,
     dockClearance: Dp = 0.dp,
     topClearance: Dp = 0.dp,
-    hiddenContentHeight: (() -> Dp)? = null,
+    reserveTopGutter: Boolean = true,
     dockTopBlurRadius: Dp? = null,
 ): Modifier {
     var viewport by remember { mutableIntStateOf(0) }
@@ -56,8 +55,7 @@ internal fun Modifier.persistentScrollEdges(
             background, startBand = if (mirrored) maxOf(band, topClearance - 12.dp) else band, endBand = endBand,
             radius = topRadius ?: 14.dp,
             endRadius = if (floatingDock) DockFalloffRadius else 14.dp,
-            startRampFraction = if (mirrored) DockFalloffRamp else 1f,
-            endRampFraction = if (floatingDock) DockFalloffRamp else 1f,
+            startRampFraction = if (mirrored) .5f else 1f,
             startStrength = { if (mirrored) (state.value / scrollRamp).coerceIn(0f, 1f) else 1f },
             preserveBackdrop = preserveBackdrop, enabled = { overflowing },
         )
@@ -66,12 +64,11 @@ internal fun Modifier.persistentScrollEdges(
             // Scroll supplies a viewport-sized minimum. Add dock padding to the natural
             // content height before applying that minimum, or short content can scroll empty.
             val child = measurable.measure(if (floatingDock) constraints.copy(minHeight = 0) else constraints)
-            // Measure overflow against the full list so a collapse cannot toggle the top gutter.
             val naturalHeight = child[ScrollBodyNaturalHeight].takeUnless { it == AlignmentLine.Unspecified } ?: child.height
-            val fullHeight = naturalHeight + (hiddenContentHeight?.invoke()?.roundToPx() ?: 0)
             // The fixed toolbar inset scrolls with the content inside the full-screen blur.
             val topInset = topClearance.roundToPx()
-            val needsTopGutter = viewport > 0 && fullHeight > viewport - dockClearance.roundToPx() - topInset
+            val needsTopGutter = reserveTopGutter && viewport > 0 &&
+                naturalHeight > viewport - dockClearance.roundToPx() - topInset
             val topGutter = topInset + if (needsTopGutter) band.roundToPx() else 0
             val bottomGutter = if (floatingDock) {
                 child[ScrollBodyBottomClearance].takeUnless { it == AlignmentLine.Unspecified }

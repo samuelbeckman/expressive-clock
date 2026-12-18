@@ -1,7 +1,6 @@
 package app.expressiveclock.ui.screens
 
 import android.animation.ValueAnimator
-import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -22,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -50,16 +50,22 @@ internal fun useWideClockPages(width: Float, height: Float, fontScale: Float): B
 internal fun WideClockPages(
     worldSelected: Boolean,
     clockOnly: Boolean = false,
+    alarmDetailsOnly: Boolean = false,
     panesOnly: Boolean = false,
     clockProgress: (() -> Float)? = null,
+    lookAheadGlow: LookAheadGlow? = null,
+    lookAheadProgress: () -> Float = { 0f },
     cities: List<WorldCity>, selectedCityId: String?,
     onSelectCity: (WorldCity) -> Unit, onShowLocalTime: () -> Unit,
     alarmContent: @Composable (Modifier) -> Unit,
     showAlarmEditor: Boolean,
     alarmEditor: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    paneInsets: PaddingValues = PaddingValues(),
     worldHourFormat: HourFormat = HourFormat.SYSTEM,
 ) {
+    val showLookAhead by remember(lookAheadProgress) { derivedStateOf { lookAheadProgress() > 0f } }
+    val lookAheadInteractive by remember(lookAheadProgress) { derivedStateOf { lookAheadProgress() >= .999f } }
     val presentation = LocalWorldClockPresentation.current
     val toggleScope = rememberCoroutineScope()
     var toggleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -107,6 +113,14 @@ internal fun WideClockPages(
         val alarmFadeBounds = remember { LayerOutsets(32.dp) }
         val dial = minOf(pane - 24.dp, maxHeight - 148.dp, 320.dp).coerceAtLeast(100.dp)
         val top = ((maxHeight - dial - 124.dp) / 2).coerceAtLeast(8.dp)
+        var lookAheadHeight by remember { mutableIntStateOf(0) }
+        var detailsHeight by remember { mutableIntStateOf(0) }
+        val clockLift = {
+            val compactHeight = with(density) { (CompactChevronFootprint + 6.dp).roundToPx() }
+            val availableLift = with(density) { (top - 8.dp).roundToPx() }
+            val fullLift = ((lookAheadHeight - compactHeight).coerceAtLeast(0) / 2).coerceAtMost(availableLift)
+            (fullLift * lookAheadProgress()).roundToInt()
+        }
         val leftClock = (pane - dial) / 2
         val rightClock = pane + 24.dp + leftClock
         val editorVisible = showAlarmEditor && !worldSelected
@@ -129,23 +143,30 @@ internal fun WideClockPages(
             }
             .inactiveClockPane(!worldSelected), contentAlignment = Alignment.Center) {
             androidx.compose.runtime.CompositionLocalProvider(LocalWorldHourFormat provides worldHourFormat) {
-                WorldClockGridWithLookAhead(use24h, Modifier.fillMaxSize()) { topClearance ->
-                    SavedLocationGrid(
-                        cities = cities, localCity = local,
-                        onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId, nowUtcMillis = worldNow,
-                        onSelectCity = onSelectCity, state = presentation.grid,
-                        entranceVisible = worldSelected, centreShortContent = true,
-                        modifier = Modifier.fillMaxSize(), topClearance = topClearance, overlayHeight = topClearance,
-                    )
-                }
+                SavedLocationGrid(
+                    cities = cities, localCity = local,
+                    onShowLocalTime = onShowLocalTime, selectedCityId = selectedCityId, nowUtcMillis = worldNow,
+                    onSelectCity = onSelectCity, state = presentation.grid,
+                    entranceVisible = worldSelected, centreShortContent = true,
+                    topClearance = paneInsets.calculateTopPadding(),
+                    bottomClearance = paneInsets.calculateBottomPadding(),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
         // No AnimatedContent or keys around the clock: the hands and second-hand frame source
         // survive every Alarm/World switch, including interrupted position animations.
         if (!panesOnly) {
+            val clockCollapse by remember(alarmDetailsOnly, presentation, clockProgress, motion) {
+                derivedStateOf {
+                    val collapse = presentation.collapse.floatValue
+                    if (alarmDetailsOnly || collapse == 0f) 0f else
+                        collapse * (clockProgress?.invoke() ?: motion.value)
+                }
+            }
             Box(Modifier.offset {
                 IntOffset(with(density) { (rightClock + (leftClock - rightClock) * (clockProgress?.invoke() ?: motion.value)).roundToPx() },
-                    with(density) { top.roundToPx() })
+                    with(density) { top.roundToPx() } - clockLift())
             }.size(dial).graphicsLayer { alpha = clockAlpha.value; outsets = LayerOutsets(dial * .4f); clip = false }
                 .then(if (editorVisible) Modifier.clearAndSetSemantics {} else Modifier)
                 .then(if (worldSelected) Modifier.draggable(
@@ -169,46 +190,84 @@ internal fun WideClockPages(
                     }
                 } else Modifier), contentAlignment = Alignment.Center) {
                 WorldClockHeader(clockCity, worldNow, dial,
-                    presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), showDetails = false, use24h = use24h, preview = preview,
+                    clockCollapse, showDetails = false, use24h = use24h, preview = preview,
                     heldTime = if (worldSelected) presentation.scrubAnchor else null,
                     handSampleAt = if (worldSelected) presentation.handSampleAt else null)
             }
 
+            val detailsProgress = remember(clockProgress, alarmDetailsOnly) {
+                { if (alarmDetailsOnly) 0f else (clockProgress?.invoke() ?: motion.value) }
+            }
+            // Give each label most of the swipe to fade, with a softer overlap at the centre.
+            val showLocation by remember(detailsProgress) { derivedStateOf { detailsProgress() > .30f } }
+            val showLocalTime by remember(detailsProgress) { derivedStateOf { detailsProgress() < .70f } }
+            val locationIsPrimary by remember(detailsProgress) { derivedStateOf { detailsProgress() >= .5f } }
             Box(Modifier.offset {
                 IntOffset(with(density) { ((pane + 24.dp) * (1f - (clockProgress?.invoke() ?: motion.value))).roundToPx() },
-                    with(density) { (top + worldClockDetailsTop(dial, presentation.collapse.floatValue * (clockProgress?.invoke() ?: motion.value), use24h)).roundToPx() })
+                    with(density) { (top + worldClockDetailsTop(dial, clockCollapse, use24h)).roundToPx() } - clockLift())
             }.width(pane).graphicsLayer { alpha = clockAlpha.value }
                 .then(if (editorVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
-                AnimatedContent(worldSelected, transitionSpec = {
-                    (fadeIn(tween(250, delayMillis = 100)) + slideInVertically(tween(250)) { it / 10 }) togetherWith
-                        fadeOut(tween(160))
-                }, label = "sharedClockDetails") { world ->
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (world) {
-                            WorldClockCityTitle(selected, scheme.onSurface)
-                            val description = selected.timeAt(worldNow).format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))
-                            WorldClockSubtitle(description)
-                        } else {
-                            val localTime = local.timeAt(now)
-                            val digits = localTime.format(DateTimeFormatter.ofPattern(if (use24h) "HH:mm:ss" else "hh:mm:ss"))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                WorldClockDigitalReadout(digits, local.zone.id,
-                                    scheme.onSurface, scheme.primary, modifier = Modifier.weight(1f))
-                                if (!use24h) Text(localTime.format(DateTimeFormatter.ofPattern("a", locale)),
-                                    style = WorldClockType.secondary(14.sp), color = scheme.onSurface)
-                            }
-                            Text(local.timeAt(now).format(DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)),
-                                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                if (showLocalTime) {
+                    val localUse24h = remember24HourFormat(HourFormat.SYSTEM)
+                    val localTime = local.timeAt(now)
+                    val digits = localTime.format(DateTimeFormatter.ofPattern(if (localUse24h) "HH:mm:ss" else "hh:mm:ss"))
+                    Column(
+                        Modifier.fillMaxWidth().graphicsLayer { alpha = clockDetailsFade(1f - detailsProgress()) }
+                            .then(if (locationIsPrimary) Modifier.clearAndSetSemantics {} else Modifier),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            WorldClockDigitalReadout(digits, local.zone.id,
+                                scheme.onSurface, scheme.primary, modifier = Modifier.weight(1f))
+                            if (!localUse24h) Text(localTime.format(DateTimeFormatter.ofPattern("a", locale)),
+                                style = WorldClockType.secondary(14.sp), color = scheme.onSurface)
                         }
+                        Text(localTime.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)),
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
+                if (showLocation) {
+                    Column(
+                        Modifier.fillMaxWidth().onSizeChanged { detailsHeight = it.height }
+                            .graphicsLayer { alpha = clockDetailsFade(detailsProgress()) }
+                            .then(if (locationIsPrimary) Modifier else Modifier.clearAndSetSemantics {}),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        WorldClockCityTitle(selected, scheme.onSurface)
+                        val description = selected.timeAt(presentation.displayTime(now))
+                            .format(DateTimeFormatter.ofPattern("zzzz · EEE, d MMM", locale))
+                        WorldClockSubtitle(description)
+                    }
+                }
+            }
+            if (lookAheadGlow != null && showLookAhead) {
+                WorldClockTools(
+                    glow = lookAheadGlow,
+                    use24h = use24h,
+                    alwaysExpanded = true,
+                    interactive = lookAheadInteractive,
+                    modifier = Modifier.offset {
+                        IntOffset(0, with(density) {
+                            (top + worldClockDetailsTop(dial, presentation.collapse.floatValue, use24h) + 8.dp)
+                                .roundToPx()
+                        } + detailsHeight - clockLift() + (48.dp.toPx() * (1f - lookAheadProgress())).roundToInt())
+                    }.width(pane).onSizeChanged { lookAheadHeight = it.height }
+                        .graphicsLayer { alpha = lookAheadProgress() }
+                        .then(if (lookAheadInteractive) Modifier else Modifier.clearAndSetSemantics {}),
+                )
             }
         }
         if (!clockOnly && showAlarmEditor) Box(Modifier.offset(x = pane + 24.dp).width(pane).fillMaxHeight()
             .graphicsLayer { alpha = if (editorVisible) 1f else 0f }
             .inactiveClockPane(!editorVisible)) { alarmEditor() }
     }
+}
+
+private fun clockDetailsFade(progress: Float): Float {
+    val fraction = ((progress - .30f) / .70f).coerceIn(0f, 1f)
+    return fraction * fraction * (3f - 2f * fraction)
 }
 
 /** Invisible outgoing panes neither intercept touches nor expose duplicate accessibility content. */

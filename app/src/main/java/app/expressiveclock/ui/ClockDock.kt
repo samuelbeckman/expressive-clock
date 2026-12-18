@@ -69,15 +69,18 @@ fun ClockDock(
     val blue = MaterialTheme.colorScheme.primary
     val dockTint = if (dark) MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .88f) else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .84f)
 
-    val addAlpha by animateFloatAsState(
-        targetValue = if (showAdd) 1f else 0f,
-        animationSpec = tween(180),
-        label = "addAlpha",
-    )
-    val addScale by animateFloatAsState(
-        targetValue = if (showAdd) 1f else .78f,
-        animationSpec = spring(dampingRatio = 0.9f, stiffness = 620f),
-        label = "addScale",
+    val stopwatchIndex = destinations.indexOf(Tab.STOPWATCH)
+    val position = pagePosition?.invoke()
+    val targetProgress = if (position == null || stopwatchIndex < 0) {
+        if (showAdd) 1f else 0f
+    } else {
+        (stopwatchIndex - position).coerceIn(0f, 1f)
+    }
+    // Give the shared motion the original dock spring while the pager updates its target.
+    val addProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = spring(dampingRatio = .86f, stiffness = 560f, visibilityThreshold = .002f),
+        label = "dockAddProgress",
     )
 
     BoxWithConstraints(
@@ -86,11 +89,7 @@ fun ClockDock(
     ) {
         val addSize = minOf(DOCK_HEIGHT, (maxWidth - 218.dp).coerceAtLeast(48.dp))
         val dockWidth = minOf(DOCK_WIDTH, (maxWidth - addSize - FAB_GAP).coerceAtLeast(0.dp))
-        val dockShift by animateDpAsState(
-            targetValue = if (showAdd) 0.dp else (addSize + FAB_GAP) / 2,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
-            label = "dockShift",
-        )
+        val centeredShift = (addSize + FAB_GAP) / 2
 
         Row(
             modifier = Modifier
@@ -103,7 +102,7 @@ fun ClockDock(
                 modifier = Modifier
                     .width(dockWidth)
                     .height(DOCK_HEIGHT)
-                    .graphicsLayer { translationX = dockShift.toPx() }
+                    .graphicsLayer { translationX = centeredShift.toPx() * (1f - addProgress.coerceIn(0f, 1f)) }
                     .luminousElasticClickable(
                         shape = RoundedCornerShape(DOCK_HEIGHT / 2),
                         maxStretchPercent = 0.06f,
@@ -164,9 +163,13 @@ fun ClockDock(
                 modifier = Modifier
                     .size(addSize)
                     .graphicsLayer {
-                        alpha = addAlpha
-                        scaleX = addScale
-                        scaleY = addScale
+                        // Keep the button and pill on the same timeline and preserve their gap.
+                        val progress = addProgress.coerceIn(0f, 1f)
+                        translationX = centeredShift.toPx() * (1f - progress)
+                        alpha = progress
+                        val scale = .78f + .22f * progress
+                        scaleX = scale
+                        scaleY = scale
                     }
                     .luminousElasticClickable(
                         enabled = showAdd,

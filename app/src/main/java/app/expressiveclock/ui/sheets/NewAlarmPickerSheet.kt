@@ -15,7 +15,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.expressiveclock.core.Alarm
-import app.expressiveclock.core.dateIssue
 import app.expressiveclock.data.WeekStart
 import app.expressiveclock.data.order
 import kotlinx.coroutines.launch
@@ -27,20 +26,19 @@ fun NewAlarmPickerSheet(
     initial: Alarm,
     weekStart: WeekStart,
     onDismiss: () -> Unit,
-    onSave: (Alarm) -> Unit,
+    onSave: (Alarm, onSaved: () -> Unit) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
-    fun closeThen(action: () -> Unit, dismissKeyboard: suspend () -> Unit = {}) {
-        if (closing) return
-        closing = true
+    fun finishClose(dismissKeyboard: suspend () -> Unit) {
         scope.launch {
             try {
                 dismissKeyboard()
                 sheetState.hide()
-                if (!sheetState.isVisible) action()
-            } finally { closing = false }
+            } finally {
+                onDismiss()
+            }
         }
     }
     val context = LocalContext.current
@@ -67,7 +65,7 @@ fun NewAlarmPickerSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!closing) onDismiss() },
         sheetState = sheetState,
         modifier = Modifier.alarmEditorImeLift(),
         contentWindowInsets = { WindowInsets.navigationBars },
@@ -76,7 +74,7 @@ fun NewAlarmPickerSheet(
         containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
     ) {
         val dismissKeyboard = rememberAlarmKeyboardDismissal()
-        AlarmEditorDragHandle(sheetState, onDismiss)
+        AlarmEditorDragHandle(sheetState) { if (!closing) onDismiss() }
         AlarmPickerSheetContent(
             modal = true,
             title = "New Alarm",
@@ -108,10 +106,15 @@ fun NewAlarmPickerSheet(
             },
             onVibrateChange = { vibrate = it },
             onSoundClick = openSoundSelector,
+            actionsEnabled = !closing,
             onCancel = {
-                closeThen(onDismiss, dismissKeyboard)
+                if (!closing) {
+                    closing = true
+                    finishClose(dismissKeyboard)
+                }
             },
-            onSave = {
+            onSave = save@{
+                if (closing) return@save
                 val saveHour = if (is24Hour) hour else if (pm) (hour % 12) + 12 else hour % 12
                 val updated = initial.copy(
                     time = LocalTime.of(saveHour, minute),
@@ -123,7 +126,9 @@ fun NewAlarmPickerSheet(
                     vibrate = vibrate,
                     soundUri = soundUri,
                 )
-                if (updated.dateIssue(java.time.ZonedDateTime.now()) == null) closeThen(action = { onSave(updated) })
+                closing = true
+                // Submit the draft before keyboard dismissal or any sheet animation.
+                onSave(updated) { finishClose(dismissKeyboard) }
             },
             onDelete = {},
         )

@@ -43,7 +43,7 @@ class AlarmCardTransitionProbeActivity : ComponentActivity() {
             ClockTheme {
                 CompositionLocalProvider(LocalAppWindowSizeInfo provides rememberAppWindowSizeInfo()) {
                     if (sheet == "new") app.expressiveclock.ui.sheets.NewAlarmPickerSheet(
-                        alarms.first(), WeekStart.MONDAY, { sheet = null }, { sheet = null })
+                        alarms.first(), WeekStart.MONDAY, { sheet = null }, { _, onSaved -> onSaved() })
                     if (sheet == "edit") app.expressiveclock.ui.sheets.AlarmEditSheet(
                         alarms.first(), WeekStart.MONDAY, { sheet = null }, { sheet = null }, null,
                         onCancelStarted = { selectedId = null })

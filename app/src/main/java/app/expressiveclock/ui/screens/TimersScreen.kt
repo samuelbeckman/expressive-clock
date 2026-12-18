@@ -21,12 +21,14 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
@@ -263,6 +265,7 @@ fun TimersScreen(
             label = "timerDialLighting",
         )
         val toolbarInset = contentPadding.calculateTopPadding()
+        val setupTopInset = (toolbarInset - 12.dp).coerceAtLeast(0.dp)
         val dockHeight = contentPadding.calculateBottomPadding()
         BoxWithConstraints(modifier.fillMaxSize().padding(bottom = dockHeight)) {
             if (lightingAlpha > 0f || running) {
@@ -326,9 +329,9 @@ fun TimersScreen(
                                     band = TimerScrollFalloff,
                                     preserveBackdrop = true,
                                     dockClearance = dockHeight,
-                                    topClearance = toolbarInset,
+                                    topClearance = setupTopInset,
                                     dockTopBlurRadius = 28.dp,
-                                    hiddenContentHeight = hiddenRowsHeight,
+                                    reserveTopGutter = false,
                                 ),
                             ) {
                                 SetTimerBody(
@@ -339,7 +342,7 @@ fun TimersScreen(
                                     presets = presets,
                                     revealPresetId = revealPresetId,
                                     revealClearance = scrollClearance,
-                                    viewportHeight = viewportHeight,
+                                    viewportHeight = viewportHeight + toolbarInset - setupTopInset,
                                     bottomClearance = scrollClearance - dockHeight,
                                     dockHeight = dockHeight,
                                     hiddenRowsHeight = hiddenRowsHeight,
@@ -397,6 +400,25 @@ private fun formatTimer(duration: Duration): String {
 
 private enum class TimerRollDirection { UP, DOWN }
 
+private data class SetupDigitFrame(
+    val oldChar: Char?,
+    val newChar: Char,
+    val progress: Float,
+    val outgoingStartY: Float = 0f,
+    val outgoingStartAlpha: Float = 1f,
+) {
+    val outgoingAlpha: Float get() = outgoingStartAlpha * (1f - progress / .50f).coerceIn(0f, 1f)
+    val incomingAlpha: Float get() = ((progress - .12f) / .42f).coerceIn(0f, 1f)
+}
+
+private fun setupDigitIncomingY(progress: Float, height: Float, overshoot: Float): Float =
+    if (progress < .42f) {
+        height - progress / .42f * (height + overshoot)
+    } else {
+        val settle = (progress - .42f) / .58f
+        -overshoot * (1f + sin((settle + .5f) * Math.PI.toFloat())) / 2f
+    }
+
 @Composable
 private fun UpwardSetupDigitCell(
     extraHeight: Dp = 52.dp,
@@ -407,36 +429,45 @@ private fun UpwardSetupDigitCell(
     numeralWidth: Float,
     staggerDelayMs: Int = 0,
 ) {
-    var oldChar by remember { mutableStateOf<Char?>(null) }
-    var newChar by remember { mutableStateOf(char) }
-    val animProgress = remember { Animatable(1f) }
-
-    LaunchedEffect(char) {
-        if (char != newChar) {
-            if (staggerDelayMs > 0) {
-                delay(staggerDelayMs.toLong())
-            }
-            oldChar = newChar
-            newChar = char
-            animProgress.snapTo(0f)
-            animProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-            )
-        }
-    }
-
-    val progress = animProgress.value
+    var frame by remember { mutableStateOf(SetupDigitFrame(null, char, 1f)) }
     val density = LocalDensity.current
     val totalBoxHeight = capHeight + extraHeight
     val heightPx = with(density) { totalBoxHeight.toPx() }
-    val isAnimating = progress < 1f && oldChar != null && oldChar != newChar
+    val overshootPx = with(density) { 18.dp.toPx() }
 
+    LaunchedEffect(char) {
+        if (char != frame.newChar) {
+            if (staggerDelayMs > 0) delay(staggerDelayMs.toLong())
+            val previous = frame
+            // Keep the more visible glyph at its rendered position when a key interrupts a roll.
+            val useOutgoing = previous.oldChar != null && previous.outgoingAlpha > previous.incomingAlpha
+            val start = if (useOutgoing) {
+                SetupDigitFrame(previous.oldChar, char, 0f,
+                    previous.outgoingStartY - previous.progress * heightPx, previous.outgoingAlpha)
+            } else {
+                SetupDigitFrame(previous.newChar, char, 0f,
+                    setupDigitIncomingY(previous.progress, heightPx, overshootPx), previous.incomingAlpha)
+            }
+            frame = start
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            ) { progress, _ ->
+                frame = start.copy(progress = progress)
+            }
+        }
+    }
+
+    val rendered = frame
+    val (oldChar, newChar, progress) = rendered
+    val fadePadding = (extraHeight / 2 - 2.dp).coerceAtLeast(0.dp)
+    val edgeFade = (fadePadding / totalBoxHeight).coerceAtMost(.18f)
     Box(
         modifier = Modifier
             .width(width)
             .height(totalBoxHeight)
-            .featheredVerticalViewport(active = isAnimating, fadeHeightFraction = 0.08f),
+            .featheredVerticalViewport(active = char != ':' && edgeFade > 0f, fadeHeightFraction = edgeFade),
         contentAlignment = Alignment.Center,
     ) {
         if (char == ':') {
@@ -448,19 +479,18 @@ private fun UpwardSetupDigitCell(
             )
         } else {
             // Outgoing digit: moves strictly UPWARDS from 0 to -heightPx while fading out and blurring
-            if (progress < 1f && oldChar != null && oldChar != newChar && oldChar != ':') {
-                val outgoingY = -progress * heightPx
-                val outgoingAlpha = (1f - progress * 1.2f).coerceIn(0f, 1f)
+            if (oldChar != null && oldChar != ':' && rendered.outgoingAlpha > 0f) {
+                val outgoingY = rendered.outgoingStartY - progress * heightPx
                 val outgoingBlurDp = (progress * 3.5f).dp
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(outgoingBlurDp)
                         .graphicsLayer {
                             translationY = outgoingY
-                            alpha = outgoingAlpha
-                        },
+                            alpha = rendered.outgoingAlpha
+                        }
+                        .blur(outgoingBlurDp, BlurredEdgeTreatment.Unbounded),
                     contentAlignment = Alignment.Center,
                 ) {
                     Numerals(
@@ -476,35 +506,17 @@ private fun UpwardSetupDigitCell(
                 }
             }
 
-            // Incoming digit: moves UPWARDS with extended 18dp overshoot (Phase 1: 0ms..200ms UP; Phase 2: 200ms..480ms DOWN)
-            val overshootPx = with(density) { 18.dp.toPx() } // Extended vertical overshoot (18dp)
-            val incomingY = if (oldChar != null && oldChar != newChar) {
-                if (progress < 0.42f) {
-                    // Phase 1 (0ms -> 200ms): Travels UPWARDS from +heightPx past 0 to -18dp
-                    val p1 = progress / 0.42f
-                    heightPx - p1 * (heightPx + overshootPx)
-                } else {
-                    // Phase 2 (200ms -> 480ms): Settles smoothly and deliberately DOWNWARDS from -18dp to exact 0
-                    val p2 = (progress - 0.42f) / 0.58f
-                    -overshootPx * (1f + sin((p2 + 0.5f) * Math.PI.toFloat())) / 2f
-                }
-            } else {
-                0f
-            }
-
-            val incomingAlpha = (progress * 1.4f).coerceIn(0f, 1f)
+            val incomingY = setupDigitIncomingY(progress, heightPx, overshootPx)
             val incomingBlurDp = ((1f - progress) * 3.5f).dp
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(incomingBlurDp)
                     .graphicsLayer {
                         translationY = incomingY
-                        alpha = incomingAlpha
-                        scaleX = 1f
-                        scaleY = 1f
-                    },
+                        alpha = rendered.incomingAlpha
+                    }
+                    .blur(incomingBlurDp, BlurredEdgeTreatment.Unbounded),
                 contentAlignment = Alignment.Center,
             ) {
                 Numerals(
@@ -804,8 +816,6 @@ private fun ExpandedSetTimerBody(
                         onPreset(preset)
                     },
                 )
-                Spacer(Modifier.height(TIMER_START_GAP))
-                TimerEntryStart(startEnabled, onStart, wide = true)
             }
         },
         rightPane = {
@@ -817,6 +827,8 @@ private fun ExpandedSetTimerBody(
                     rollDirection = TimerRollDirection.UP,
                     enableStagger = isLongPressReset,
                 )
+                Spacer(Modifier.height(TIMER_START_GAP))
+                TimerEntryStart(startEnabled, onStart, wide = true)
             }
         },
         leftWeight = 1.1f,
@@ -1069,13 +1081,10 @@ private fun SetTimerBody(
         val naturalHeight = naturalStart + start.height
         val viewport = viewportHeight.roundToPx()
         val fullHeight = naturalHeight + hiddenRowsHeight().roundToPx()
-        val topGutter = if (fullHeight > viewport) {
-            TimerScrollFalloff.roundToPx()
-        } else 0
         val rowStride = presetHeight.roundToPx() + TimerPresetRowSpacing.roundToPx()
         val expandedStart = fullHeight - start.height
         val collapsedStart = expandedStart - rowStride * extraPresetRowCount(presets.size)
-        val dockStart = viewport - topGutter - start.height
+        val dockStart = viewport - start.height
         val dockedStart = maxOf(collapsedStart, dockStart)
         val progress = presetGridState.rowsVisibility.value
         // Interpolate between fixed endpoints so Start never reverses as the rows catch up.

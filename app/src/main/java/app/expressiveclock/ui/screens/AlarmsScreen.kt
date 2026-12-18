@@ -1,8 +1,11 @@
 package app.expressiveclock.ui.screens
 
 import app.expressiveclock.ui.progressiveFalloffs
-import app.expressiveclock.ui.systemBarFalloffs
+import app.expressiveclock.ui.DockFalloffRadius
+import app.expressiveclock.ui.dockFalloffBand
 import app.expressiveclock.ui.dockFalloffContentPadding
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyLayoutScrollScope
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
@@ -17,8 +20,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -64,6 +71,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,6 +96,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -219,6 +228,7 @@ private const val DAY_BLOCK_DP = 91f
 private const val DAY_TRACKING_DP = 2.2f
 
 internal const val AlarmCardRemovalMillis = 360
+private const val AlarmDeletionMotionMillis = 460
 internal const val AlarmCardPlacementStiffness = 380f
 internal fun <T> alarmCardPlacementSpring() = spring<T>(stiffness = AlarmCardPlacementStiffness, dampingRatio = 0.68f)
 internal val AlarmCardEnter = fadeIn(tween(180)) +
@@ -245,6 +255,8 @@ fun AlarmsScreen(
     modifier: Modifier = Modifier,
     widePane: Boolean = false,
     showLabels: Boolean = true,
+    revealAlarmId: Long? = null,
+    onAlarmRevealed: (Long) -> Unit = {},
 ) {
     // Track how many cards are revealed during first-launch post-onboarding stagger
     var visibleCardsCount by remember(staggerEntranceToken) {
@@ -270,12 +282,11 @@ fun AlarmsScreen(
     // the week on Monday in the picker and on Sunday in the grid is worse than one with no setting.
     val order = remember(weekStart) { weekStart.order(systemFirstDay()) }
 
-    // Keep a visual copy of the list so a deleted alarm can remain in the grid long enough for
-    // its exit animation to finish. Removing an item directly from the LazyGrid data source makes
-    // it disappear from composition immediately, which means there is nothing left to animate.
-    // The source list remains authoritative; this is only a short-lived presentation layer.
+    // Capture the old grid geometry before applying a deletion to the lazy items.
     var displayedAlarms by remember { mutableStateOf(alarms) }
-    var exitingAlarmIds by remember { mutableStateOf(emptySet<Long>()) }
+    val grid = rememberLazyGridState()
+    var deletionPaddingPx by remember { mutableIntStateOf(0) }
+    var animatingDeletion by remember { mutableStateOf(false) }
 
     var selectedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
     val inSelectionMode = selectedIds.isNotEmpty()
@@ -306,41 +317,27 @@ fun AlarmsScreen(
     }
 
     LaunchedEffect(alarms) {
-        val sourceIds = alarms.asSequence().map { it.id }.toSet()
-        val oldDisplayed = displayedAlarms
-        val removed = oldDisplayed.filter { it.id !in sourceIds }
-        val removedIds = removed.map { it.id }.toSet()
-
-        if (removed.isNotEmpty()) {
-            exitingAlarmIds = exitingAlarmIds + removed.map { it.id }
+        val sourceIds = alarms.mapTo(mutableSetOf()) { it.id }
+        val removedCount = displayedAlarms.count { it.id !in sourceIds }
+        val glideBack = removedCount > 0 && grid.canScrollBackward && alarms.isNotEmpty()
+        if (glideBack) {
+            val cardHeight = grid.layoutInfo.visibleItemsInfo
+                .filter { it.index > 0 }.maxOfOrNull { it.size.height } ?: 0
+            // Keep scroll space in the footer so removing the items cannot clamp the viewport.
+            deletionPaddingPx = maxOf(deletionPaddingPx, cardHeight * (removedCount + 1))
         }
-
-        if (removed.isEmpty()) {
-            // Normal updates, including an edited alarm changing its sort position, should mirror
-            // the source list exactly.
-            displayedAlarms = alarms
-        } else {
-            // During deletion, preserve the exiting card in its original slot while updating every
-            // surviving card by ID. This prevents a key from accidentally receiving another alarm's
-            // content when two alarms swap positions.
-            val sourceById = alarms.associateBy { it.id }
-            val oldIds = oldDisplayed.map { it.id }.toSet()
-            displayedAlarms = buildList {
-                oldDisplayed.forEach { old ->
-                    add(sourceById[old.id] ?: old)
+        animatingDeletion = removedCount > 0
+        displayedAlarms = alarms
+        try {
+            if (animatingDeletion) coroutineScope {
+                if (glideBack) launch {
+                    grid.glideToAlarmItem(0, durationMillis = AlarmDeletionMotionMillis, easing = AlarmReturnEasing)
                 }
-                alarms.forEach { alarm ->
-                    if (alarm.id !in oldIds) add(alarm)
-                }
+                delay(AlarmDeletionMotionMillis.toLong())
             }
-        }
-
-        if (removed.isNotEmpty()) {
-            // Slightly longer than the visual exit so the final frame is not clipped by the list
-            // mutation. The neighbouring cards then get their own spring placement animation.
-            kotlinx.coroutines.delay(AlarmCardRemovalMillis.toLong())
-            displayedAlarms = displayedAlarms.filter { it.id in sourceIds }
-            exitingAlarmIds = exitingAlarmIds - removedIds
+        } finally {
+            deletionPaddingPx = 0
+            animatingDeletion = false
         }
     }
 
@@ -383,25 +380,58 @@ fun AlarmsScreen(
                     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
                     val usableWidth = maxWidth - contentPadding.calculateLeftPadding(direction) - contentPadding.calculateRightPadding(direction)
                     val columns = if (usableWidth >= 280.dp) 2 else 1
-                    val grid = rememberLazyGridState()
-                    val hasOverflow = { grid.canScrollBackward || grid.canScrollForward }
-                    val falloffs = if (widePane) Modifier.progressiveFalloffs(
-                        startBand = contentPadding.calculateTopPadding(),
-                        enabled = hasOverflow,
-                    ) else Modifier.systemBarFalloffs(
-                        enabled = hasOverflow,
-                        topPopulated = { grid.canScrollBackward },
-                        dockClearance = contentPadding.calculateBottomPadding(),
+                    val density = LocalDensity.current
+                    val topBand = contentPadding.calculateTopPadding() + 16.dp
+                    val revealInset = with(density) {
+                        (topBand - contentPadding.calculateTopPadding()).coerceAtLeast(0.dp).roundToPx()
+                    }
+                    val savedIndex = displayedAlarms.indexOfFirst { it.id == revealAlarmId }
+                    LaunchedEffect(revealAlarmId, savedIndex, revealInset) {
+                        if (revealAlarmId != null && savedIndex >= 0) {
+                            val itemIndex = savedIndex + 1 // The countdown is the first grid item.
+                            androidx.compose.runtime.withFrameNanos {}
+                            val viewport = grid.layoutInfo
+                            val item = viewport.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                            if (item == null) {
+                                grid.glideToAlarmItem(itemIndex, -revealInset, 480)
+                            } else {
+                                val top = if (grid.canScrollBackward) revealInset else 0
+                                val bottom = viewport.viewportEndOffset - viewport.afterContentPadding
+                                val destination = when {
+                                    item.offset.y < top -> top
+                                    item.offset.y + item.size.height > bottom -> bottom - item.size.height
+                                    else -> item.offset.y
+                                }
+                                if (destination != item.offset.y) {
+                                    grid.glideToAlarmItem(itemIndex, -destination, 380)
+                                }
+                            }
+                            onAlarmRevealed(revealAlarmId)
+                        }
+                    }
+                    val scrollRamp = with(density) { 24.dp.toPx() }
+                    val dockClearance = contentPadding.calculateBottomPadding()
+                    val falloffs = Modifier.progressiveFalloffs(
+                        startBand = topBand,
+                        endBand = dockFalloffBand(dockClearance),
+                        endRadius = DockFalloffRadius,
+                        preserveBackdrop = true,
+                        startStrength = {
+                            if (grid.firstVisibleItemIndex > 0) 1f
+                            else (grid.firstVisibleItemScrollOffset / scrollRamp).coerceIn(0f, 1f)
+                        },
+                        enabled = { grid.canScrollBackward || grid.canScrollForward },
                     )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = grid,
                         modifier = Modifier.fillMaxSize().then(falloffs),
-                        contentPadding = if (widePane) contentPadding else PaddingValues(
+                        contentPadding = PaddingValues(
                             start = contentPadding.calculateStartPadding(direction),
                             end = contentPadding.calculateEndPadding(direction),
                             top = contentPadding.calculateTopPadding(),
-                            bottom = dockFalloffContentPadding(contentPadding.calculateBottomPadding()),
+                            bottom = dockFalloffContentPadding(dockClearance) +
+                                with(density) { deletionPaddingPx.toDp() },
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -413,12 +443,22 @@ fun AlarmsScreen(
                             val rowEnd = minOf(rowStart + columns, displayedAlarms.size)
                             val reserveLabelSpace = showLabels &&
                                 (rowStart until rowEnd).any { displayedAlarms[it].label.isNotBlank() }
-                            val isCardVisible = alarm.id !in exitingAlarmIds && (index < visibleCardsCount)
+                            val isCardVisible = index < visibleCardsCount
+                            val visibility = remember(alarm.id) {
+                                MutableTransitionState(isCardVisible && alarm.id != revealAlarmId)
+                            }
+                            SideEffect { visibility.targetState = isCardVisible }
                             AnimatedVisibility(
                                 modifier = Modifier
                                     .padding(top = if (index < columns) 0.dp else 12.dp)
-                                    .animateItem(placementSpec = alarmCardPlacementSpring()),
-                                visible = isCardVisible,
+                                    .animateItem(
+                                        fadeInSpec = null,
+                                        placementSpec = if (animatingDeletion) {
+                                            tween(AlarmDeletionMotionMillis, easing = AlarmReturnEasing)
+                                        } else alarmCardPlacementSpring(),
+                                        fadeOutSpec = tween(AlarmDeletionMotionMillis, easing = AlarmReturnEasing),
+                                    ),
+                                visibleState = visibility,
                                 enter = AlarmCardEnter,
                                 exit = AlarmCardExit,
                             ) {
@@ -463,6 +503,42 @@ fun AlarmsScreen(
                 onDeleteAlarms?.invoke(idsToDelete)
             },
         )
+    }
+}
+
+private val AlarmGlideEasing = CubicBezierEasing(.40f, 0f, .30f, 1f)
+private val AlarmReturnEasing = CubicBezierEasing(.30f, 0f, .14f, 1f)
+
+private suspend fun LazyGridState.glideToAlarmItem(
+    index: Int,
+    offset: Int = 0,
+    durationMillis: Int,
+    easing: Easing = AlarmGlideEasing,
+) = scroll {
+    val viewport = LazyLayoutScrollScope(this@glideToAlarmItem, this)
+    fun remainingDistance(): Int {
+        val distance = viewport.calculateDistanceTo(index, offset)
+        val layout = layoutInfo
+        val last = layout.visibleItemsInfo.lastOrNull()
+        if (distance > 0 && last?.index == layout.totalItemsCount - 1) {
+            val end = layout.visibleItemsInfo.filter { it.row == last.row }
+                .maxOf { it.offset.y + it.size.height }
+            return minOf(distance, (end + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0))
+        }
+        return distance
+    }
+    val initialDistance = remainingDistance()
+    if (initialDistance == 0) return@scroll
+    val forward = initialDistance > 0
+    var previous = 0f
+    animate(0f, 1f, animationSpec = tween(durationMillis, easing = easing)) { progress, _ ->
+        if (previous < 1f) {
+            // Refresh the estimate as distant rows come into view.
+            val remaining = if (forward) remainingDistance().coerceAtLeast(0)
+                else remainingDistance().coerceAtMost(0)
+            scrollBy(remaining * ((progress - previous) / (1f - previous)))
+        }
+        previous = progress
     }
 }
 

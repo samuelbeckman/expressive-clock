@@ -36,8 +36,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-internal val DockFalloffRadius = 48.dp
-internal const val DockFalloffRamp = .5f
+internal val DockFalloffRadius = 28.dp
 internal fun dockFalloffBand(clearance: Dp): Dp = clearance + 24.dp
 internal fun dockFalloffContentPadding(clearance: Dp): Dp = dockFalloffBand(clearance) + 16.dp
 
@@ -61,7 +60,6 @@ internal fun Modifier.systemBarFalloffs(
         endBand = if (floatingDock) dockFalloffBand(dockClearance)
             else if (bottom > 0) with(density) { bottom.toDp() } + 12.dp else 0.dp,
         endRadius = if (floatingDock) DockFalloffRadius else 14.dp,
-        endRampFraction = if (floatingDock) DockFalloffRamp else 1f,
         endPreserveBackdrop = floatingDock,
         endSoftenBoundary = floatingDock,
         softenBoundary = false,

@@ -191,6 +191,7 @@ fun AlarmPickerSheetContent(
     specificDate: java.time.LocalDate? = null,
     invalidSpecificDate: Boolean = false,
     onSpecificDateChange: (java.time.LocalDate?) -> Unit = {},
+    actionsEnabled: Boolean = true,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val density = LocalDensity.current
@@ -234,6 +235,7 @@ fun AlarmPickerSheetContent(
                 text = "Cancel",
                 primary = false,
                 onClick = onCancel,
+                enabled = actionsEnabled,
             )
             if (!compactHeader) Text(
                 title,
@@ -247,7 +249,7 @@ fun AlarmPickerSheetContent(
                 text = "Save",
                 primary = true,
                 onClick = onSave,
-                enabled = dateIssue == null,
+                enabled = actionsEnabled && dateIssue == null,
                 icon = Icons.Rounded.Check,
             )
         }

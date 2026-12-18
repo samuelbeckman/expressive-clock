@@ -57,18 +57,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
@@ -85,7 +78,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -118,9 +110,16 @@ internal fun CompactChevronGlyph(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun WorldClockTools(use24h: Boolean, backdrop: LookAheadBackdrop) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), contentAlignment = Alignment.TopStart) {
-        LookAheadCard(LocalWorldClockPresentation.current, use24h, maxWidth, backdrop)
+internal fun WorldClockTools(
+    use24h: Boolean,
+    backdrop: LookAheadBackdrop? = null,
+    modifier: Modifier = Modifier,
+    alwaysExpanded: Boolean = false,
+    interactive: Boolean = true,
+    glow: LookAheadGlow,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), contentAlignment = Alignment.TopStart) {
+        LookAheadCard(LocalWorldClockPresentation.current, use24h, maxWidth, backdrop, alwaysExpanded, interactive, glow)
     }
 }
 
@@ -154,12 +153,15 @@ internal data class LookAheadMotionFrame(val shell: Float, val content: Float) {
 
 @Composable
 private fun LookAheadCard(
-    presentation: WorldClockPresentation, use24h: Boolean, availableWidth: Dp, backdrop: LookAheadBackdrop,
+    presentation: WorldClockPresentation, use24h: Boolean, availableWidth: Dp, backdrop: LookAheadBackdrop?,
+    alwaysExpanded: Boolean,
+    interactive: Boolean,
+    glow: LookAheadGlow,
 ) {
     val colors = MaterialTheme.colorScheme
     val liveNow by rememberWallTicker()
     val preview = presentation.preview
-    val expanded = presentation.previewOpen.value
+    val expanded = alwaysExpanded || presentation.previewOpen.value
     var pendingMinutes by remember { mutableStateOf<Int?>(null) }
     val cadence = remember { LookAheadScrubCadence() }
     var digitMotion by remember { mutableStateOf(LookAheadDigitMotion()) }
@@ -237,7 +239,7 @@ private fun LookAheadCard(
     val expandedIconInk = if (dark) colors.primary else colors.onPrimaryContainer
     val headerAlpha = motion.content * smoothedFraction((progress - .55f) / .45f)
     val sliderAlpha = motion.content * smoothedFraction((progress - .27f) / .68f)
-    val toggle = Modifier.clickable(
+    val toggle = if (alwaysExpanded) Modifier else Modifier.clickable(
         interactionSource = null, indication = null, role = Role.Button,
         onClickLabel = if (expanded) "Collapse Look ahead" else "Expand Look ahead", onClick = toggleTimeline,
     ).semantics {
@@ -250,7 +252,7 @@ private fun LookAheadCard(
         if (active) 1f else 0f, tween(420, easing = FastOutSlowInEasing), label = "lookAheadResetTurn",
     )
     val resetAlpha = smoothedFraction((iconTurn - .28f) / .44f) * smoothedFraction((progress - .58f) / .32f)
-    val canReset = expanded && active && progress >= .8f
+    val canReset = interactive && expanded && active && progress >= .8f
     val compactLabelAlpha = activeInk * (1f - smoothedFraction(progress / .55f))
     val glassStrength = smoothedFraction(progress / .75f)
     val compactInset = CompactChevronInset * (1f - progress)
@@ -263,40 +265,35 @@ private fun LookAheadCard(
     val nestedChevron = activeInk * (1f - smoothedFraction(progress / .60f))
     val gridGap = 6.dp + (WorldCityCardSpacing - 6.dp) * progress
     val cardFinish = smoothedFraction((progress - .25f) / .75f)
-    val shadowColor = if (dark) Color.Black else lerp(Color(0xFF65718B), colors.primary, .25f)
-    // The glass is translucent, so keep the shadow entirely outside its silhouette.
-    val exteriorShadow = if (cardFinish > 0f) Modifier
-        .drawWithCache {
-            val card = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
-            onDrawWithContent { clipPath(card, ClipOp.Difference) { this@onDrawWithContent.drawContent() } }
-        }
-        .dropShadow(shape, Shadow(
-            radius = (if (dark) 5.dp else 12.dp) * cardFinish,
-            offset = DpOffset(0.dp, (if (dark) 2.dp else 4.dp) * cardFinish),
-            color = shadowColor,
-            alpha = (if (dark) .24f else .15f) * cardFinish,
-        ))
-    else Modifier
+    SideEffect { glow.update(shape, cardFinish) }
+    DisposableEffect(glow) { onDispose { glow.clear() } }
     Box(
         Modifier.offset(x = GridAlignmentInset * progress).width(width).padding(bottom = gridGap),
         propagateMinConstraints = true,
     ) {
-        Box(Modifier.matchParentSize().then(exteriorShadow))
-        Surface(shape = shape, color = Color.Transparent) {
+        Surface(modifier = glow.trackPanel, shape = shape, color = Color.Transparent) {
             Box {
                 Box(
                     Modifier.matchParentSize().padding(compactInset)
                         .clip(RoundedCornerShape(20.dp + 6.dp * progress))
                         .background(compactColor.copy(alpha = compactColor.alpha * compactAlpha))
-                        .then(backdrop.frostModifier(cardSurface, if (dark) .70f else .64f, glassStrength)),
+                        .then(backdrop?.frostModifier(cardSurface, if (dark) .70f else .64f, glassStrength)
+                            ?: Modifier.background(cardSurface.copy(alpha = .95f * glassStrength))),
                 )
+                if (cardFinish > 0f) {
+                    Box(
+                        Modifier.matchParentSize()
+                            .graphicsLayer { alpha = .42f * cardFinish }
+                            .worldCitySurface(colors.surface, colors.primary, dark) { .25f },
+                    )
+                }
                 // Measure the expanded content at its destination width throughout the morph.
                 // The shell and the city grid then follow one height, without wrapping text mid-flight.
                 Layout(
                     content = {
                         BoxWithConstraints(
                             Modifier.fillMaxWidth().heightIn(min = CompactChevronFootprint)
-                                .padding(start = ExpandedIconColumn + endpointInset, end = CompactChevronFootprint, top = 6.dp, bottom = 4.dp)
+                                .padding(start = ExpandedIconColumn + endpointInset, end = if (alwaysExpanded) 20.dp else CompactChevronFootprint, top = 6.dp, bottom = 4.dp)
                                 .then(toggle).graphicsLayer {
                                     alpha = headerAlpha
                                     transformOrigin = contentOrigin
@@ -314,6 +311,7 @@ private fun LookAheadCard(
                             ) {
                                 Text(
                                     "Look ahead", Modifier.weight(1f),
+                                    color = colors.onSurface,
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 )
@@ -362,8 +360,8 @@ private fun LookAheadCard(
                             }
                             Slider(
                                 state = sliderState,
-                                enabled = expanded && progress > .8f,
-                                modifier = Modifier.fillMaxWidth().pointerInput(presentation) {
+                                enabled = interactive && expanded && progress > .8f,
+                                modifier = Modifier.fillMaxWidth().then(if (interactive) Modifier.pointerInput(presentation) {
                                     awaitEachGesture {
                                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                         presentation.timelineTouchActive = true
@@ -375,7 +373,7 @@ private fun LookAheadCard(
                                             presentation.timelineTouchActive = false
                                         }
                                     }
-                                }.semantics {
+                                } else Modifier).semantics {
                                     contentDescription = "Look ahead timeline"
                                     stateDescription = offset
                                 },
@@ -448,17 +446,19 @@ private fun LookAheadCard(
                                         )
                                     }
                                 }
-                                Box(
-                                    Modifier.size(CompactChevronFootprint).then(if (!collapsedInteraction) toggle else Modifier),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (nestedChevron > 0f) {
-                                        Box(
-                                            Modifier.size(40.dp - 8.dp * nestedChevron)
-                                                .background(colors.primaryContainer.copy(alpha = .70f * nestedChevron), CircleShape),
-                                        )
+                                if (!alwaysExpanded) {
+                                    Box(
+                                        Modifier.size(CompactChevronFootprint).then(if (!collapsedInteraction) toggle else Modifier),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (nestedChevron > 0f) {
+                                            Box(
+                                                Modifier.size(40.dp - 8.dp * nestedChevron)
+                                                    .background(colors.primaryContainer.copy(alpha = .70f * nestedChevron), CircleShape),
+                                            )
+                                        }
+                                        CompactChevronGlyph(Modifier.graphicsLayer { rotationZ = progress * 180f })
                                     }
-                                    CompactChevronGlyph(Modifier.graphicsLayer { rotationZ = progress * 180f })
                                 }
                             }
                         }

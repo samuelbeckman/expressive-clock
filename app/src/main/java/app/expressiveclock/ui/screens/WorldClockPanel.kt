@@ -1,7 +1,6 @@
 package app.expressiveclock.ui.screens
 
 import app.expressiveclock.ui.DockFalloffRadius
-import app.expressiveclock.ui.DockFalloffRamp
 import app.expressiveclock.ui.dockFalloffBand
 import app.expressiveclock.ui.dockFalloffContentPadding
 import app.expressiveclock.ui.progressiveFalloffs
@@ -306,27 +305,30 @@ internal fun SavedLocationGrid(
         })
     // The wide pane owns a full-height viewport. Short lists are centred through content
     // padding, never by shrinking the viewport (which would move its falloff bands).
+    val hasFloatingDock = bottomClearance > 0.dp
+    val bottomBand = if (hasFloatingDock) dockFalloffBand(bottomClearance) else 40.dp
+    val dockGutter = if (hasFloatingDock) dockFalloffContentPadding(bottomClearance) else 40.dp
     val rowCount = (displayedCities.size + 1 + columns - 1) / columns
     val rowsHeight = (cardHeight + WorldCityCardSpacing) * rowCount - WorldCityCardSpacing
-    val emptyMessageHeight = if (displayedCities.isEmpty()) 48.dp else 0.dp
+    val emptyMessageHeight = if (displayedCities.isEmpty()) 48.dp + bottomClearance else 0.dp
     val gridViewportHeight = (maxHeight - emptyMessageHeight).coerceAtLeast(1.dp)
-    val wideOverflow = rowsHeight > gridViewportHeight - 80.dp
+    val centeringBottom = if (displayedCities.isEmpty()) 0.dp else bottomClearance
+    val availableSpace = gridViewportHeight - topClearance - centeringBottom - rowsHeight
+    val wideOverflow = availableSpace < 0.dp
     val targetGutter = if (centreShortContent && !wideOverflow)
-        maxOf(6.dp, (gridViewportHeight - rowsHeight) / 2) else 0.dp
+        availableSpace / 2 else 0.dp
     val gutterMotion = remember { Animatable(targetGutter, androidx.compose.ui.unit.Dp.VectorConverter) }
     LaunchedEffect(targetGutter, centreShortContent) {
         if (centreShortContent) gutterMotion.animateTo(targetGutter, tween(420, easing = FastOutSlowInEasing))
     }
-    val verticalGutter = maxOf(topClearance, gutterMotion.value)
+    val verticalGutter = topClearance + gutterMotion.value
     val edgeStrength = if (!centreShortContent || wideOverflow) 1f else 0f
     var revealedCity by remember { mutableStateOf<String?>(null) }
     var completedScrollCity by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
-    val hasFloatingDock = bottomClearance > 0.dp
     val upperBlurRamp = with(density) { 26.dp.toPx() }
-    val bottomBand = if (hasFloatingDock) dockFalloffBand(bottomClearance) else 32.dp
-    val bottomGutter = if (hasFloatingDock) dockFalloffContentPadding(bottomClearance)
-        else if (centreShortContent) gutterMotion.value else 40.dp
+    val bottomGutter = if (centreShortContent && !wideOverflow)
+        centeringBottom + gutterMotion.value else dockGutter
     LaunchedEffect(vm.newlyAddedCity, cities, columns) {
         val id = vm.newlyAddedCity ?: return@LaunchedEffect
         if (cities.none { it.id == id }) return@LaunchedEffect
@@ -519,14 +521,13 @@ internal fun SavedLocationGrid(
     Box(Modifier.fillMaxSize().onSizeChanged { viewportHeight = it.height }.cityReorderInput(gesture)
         .progressiveFalloffs(
             preserveBackdrop = true,
-            startBand = 64.dp,
+            startBand = if (centreShortContent) maxOf(64.dp, topClearance + 16.dp) else 64.dp,
             startStrength = {
                 if (state.firstVisibleItemIndex > 0) 1f
                 else (state.firstVisibleItemScrollOffset / upperBlurRamp).coerceIn(0f, 1f)
             },
             endBand = bottomBand,
-            endRadius = if (hasFloatingDock) DockFalloffRadius else 14.dp,
-            endRampFraction = if (hasFloatingDock) DockFalloffRamp else 1f,
+            endRadius = if (hasFloatingDock) DockFalloffRadius else 12.dp,
             enabled = { edgeStrength > 0f && (state.canScrollBackward || state.canScrollForward) },
         )) {
     Column(Modifier.fillMaxSize()) {

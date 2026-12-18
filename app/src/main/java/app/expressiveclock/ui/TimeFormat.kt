@@ -12,6 +12,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.expressiveclock.data.HourFormat
 
+internal val LocalSystem24HourFormat = compositionLocalOf<Boolean?> { null }
+
 /** Event-driven: updates visible text after system preference changes without polling. */
 @Composable
 internal fun rememberSystem24HourFormat(): Boolean {
@@ -40,8 +42,12 @@ internal fun rememberSystem24HourFormat(): Boolean {
 
 @Composable
 internal fun remember24HourFormat(format: HourFormat): Boolean =
-    when (format) {
-        HourFormat.SYSTEM -> rememberSystem24HourFormat()
+    if (format == HourFormat.SYSTEM) LocalSystem24HourFormat.current ?: rememberSystem24HourFormat()
+    else format == HourFormat.H24
+
+internal fun HourFormat.uses24HourTime(systemUse24h: Boolean): Boolean =
+    when (this) {
+        HourFormat.SYSTEM -> systemUse24h
         HourFormat.H12 -> false
         HourFormat.H24 -> true
     }

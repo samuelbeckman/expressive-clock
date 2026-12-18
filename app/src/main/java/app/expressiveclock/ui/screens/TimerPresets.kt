@@ -64,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.layout
@@ -85,7 +86,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.unit.sp
 import app.expressiveclock.data.TimerPreset
 import app.expressiveclock.data.formatPresetLabel
@@ -137,15 +138,16 @@ internal fun TimerPresetGrid(
     val (rowsVisibility, chevronVisibility, rowsExpanded, onToggleRows) = gridState
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val shownIds = remember { presets.mapTo(mutableSetOf()) { it.id } }
-    var displayed by remember { mutableStateOf(presets) }
+    var retained by remember { mutableStateOf(presets) }
     val current = remember(presets) { presets.associateBy(TimerPreset::id) }
+    val removing = retained.any { it.id !in current }
+    val displayed = if (removing) {
+        val previousIds = retained.mapTo(mutableSetOf()) { it.id }
+        retained.map { current[it.id] ?: it } + presets.filter { it.id !in previousIds }
+    } else presets
     LaunchedEffect(presets) {
-        if (displayed.any { it.id !in current }) {
-            val previousIds = displayed.mapTo(mutableSetOf()) { it.id }
-            displayed = displayed.map { current[it.id] ?: it } + presets.filter { it.id !in previousIds }
-            delay(AlarmCardRemovalMillis.toLong())
-        }
-        displayed = presets
+        if (removing) delay(AlarmCardRemovalMillis.toLong())
+        retained = presets
         shownIds.retainAll(current.keys)
     }
 
@@ -156,13 +158,19 @@ internal fun TimerPresetGrid(
     )
     val revealRequester = remember { BringIntoViewRequester() }
     val revealIndex = displayed.indexOfFirst { it.id == revealPresetId }
-    val revealPadding = with(LocalDensity.current) { (height + revealClearance).toPx() }
-    LaunchedEffect(revealPresetId, revealIndex, rowsExpanded, revealPadding) {
-        if (revealPresetId != null && revealIndex >= 0 && (revealIndex < PresetColumns || rowsExpanded)) {
-            if (revealIndex >= PresetColumns) snapshotFlow { rowsVisibility.value }.first { it >= 1f }
-            androidx.compose.runtime.withFrameNanos { }
-            revealRequester.bringIntoView(Rect(0f, 0f, 1f, revealPadding))
-            onPresetRevealed(revealPresetId)
+    val clearance = with(LocalDensity.current) { revealClearance.toPx() }
+    var sectionHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(rowsExpanded, revealPresetId, revealIndex, clearance) {
+        if (rowsExpanded || revealIndex in 0 until PresetColumns) {
+            // Track the bottom of the section as its rows grow. Relocation animates any
+            // required scroll and keeps the footer clearance below the last visible row.
+            snapshotFlow { sectionHeight to (rowsVisibility.value == 1f) }.collectLatest { (bottom, settled) ->
+                if (bottom > 0) revealRequester.bringIntoView(Rect(0f, 0f, 1f, bottom + clearance))
+                if (revealPresetId != null && revealIndex >= 0 &&
+                    (revealIndex < PresetColumns || settled)) {
+                    onPresetRevealed(revealPresetId)
+                }
+            }
         }
     }
 
@@ -171,7 +179,10 @@ internal fun TimerPresetGrid(
         enter = expandVertically(alarmCardPlacementSpring(), expandFrom = Alignment.Top, clip = false),
         exit = shrinkVertically(alarmCardPlacementSpring(), shrinkTowards = Alignment.Top, clip = false),
     ) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().bringIntoViewRequester(revealRequester).onSizeChanged { sectionHeight = it.height },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             TimerPresetHeading(headingTopPadding, displayed.isNotEmpty(), chevronVisibility, rowsVisibility, rowsExpanded, onToggleRows)
             if (displayed.isNotEmpty()) {
                 LookaheadScope {
@@ -189,10 +200,14 @@ internal fun TimerPresetGrid(
                                     val row = index / PresetColumns
                                     val present = preset.id in current
                                     val exposed = index < PresetColumns || rowsExpanded
-                                    val visibility = remember { MutableTransitionState(preset.id in shownIds) }
+                                    val visibility = remember {
+                                        // The opening row already fades and slides as a group.
+                                        MutableTransitionState(preset.id in shownIds ||
+                                            (present && row > 0 && rowsVisibility.value < 1f))
+                                    }
                                     SideEffect {
                                         visibility.targetState = present && (
-                                            visibility.targetState || index < PresetColumns || rowsExpanded && tailEntering
+                                            visibility.targetState || index < PresetColumns || rowsExpanded
                                         )
                                         if (visibility.targetState) shownIds.add(preset.id)
                                     }
@@ -206,8 +221,7 @@ internal fun TimerPresetGrid(
                                                 scaleX = .96f + .04f * glide
                                                 scaleY = scaleX
                                                 alpha = glide
-                                            } else Modifier)
-                                            .then(if (preset.id == revealPresetId) Modifier.bringIntoViewRequester(revealRequester) else Modifier),
+                                            } else Modifier),
                                         onStart = { onPreset(preset) }, onEdit = { editing = preset.id },
                                     )
                                 }
@@ -255,7 +269,6 @@ internal fun TimerPresetGrid(
                 },
             ) { preset ->
                 onPresetsChanged { list -> list.map { if (it.id == id) preset else it } }
-                editing = null
             }
         }
     }
@@ -324,7 +337,7 @@ private fun TimerPresetHeading(
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
-            Text("Presets", style = MaterialTheme.typography.labelLarge)
+            Text("Presets", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             if (visible || onToggle != null) {
                 val action = if (expanded) "Collapse presets" else "Expand presets"
                 Box(
@@ -475,7 +488,6 @@ internal fun TimerPresetsDialog(
                     revealCount = size
                 } else if (index in indices) set(index, preset)
             })
-            editing = null
         }
     }
     deleting?.let { index ->

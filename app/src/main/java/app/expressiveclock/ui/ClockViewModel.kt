@@ -130,7 +130,7 @@ class ClockViewModel(app: Application) : AndroidViewModel(app) {
 
     internal fun rememberPrimaryPage(tab: Tab) {
         val page = DefaultStartupPage.entries.firstOrNull { it.tabKey == tab.key } ?: return
-        viewModelScope.launch { store.update { it.copy(lastPrimaryPage = page) } }
+        viewModelScope.launch { store.rememberPrimaryPage(page) }
     }
 
     fun updateSettings(block: (ClockSettings) -> ClockSettings) {

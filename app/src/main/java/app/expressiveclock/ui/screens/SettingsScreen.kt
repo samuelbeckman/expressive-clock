@@ -1982,21 +1982,21 @@ internal fun SinglePresetEditSheet(
         val dismissKeyboard = rememberAlarmKeyboardDismissal()
         val focus = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
-        val close: (() -> Unit) -> Unit = { afterExit ->
+        val close: (() -> Unit) -> Unit = { beforeExit ->
             if (!closing) {
                 closing = true
+                beforeExit()
                 scope.launch {
                     try {
                         dismissKeyboard()
                         state.hide()
-                        if (!state.isVisible) afterExit()
                     } finally {
-                        closing = false
+                        onDismiss()
                     }
                 }
             }
         }
-        val cancel = { close(onDismiss) }
+        val cancel = { close {} }
         AlarmEditorDragHandle(state, cancel)
         InterceptPlatformTextInput(inputHandoff) {
             Column(
