@@ -85,8 +85,8 @@ class AlarmService : Service() {
                     return@launch
                 }
                 val settings = store.settingsNow()
-                val token = java.util.UUID.randomUUID().toString()
-                ring(token, ringingNotification(this@AlarmService, id, token, alarm.label.ifBlank { "Alarm" }),
+                val occurrence = RingingOccurrence(id, alarm.label.ifBlank { "Alarm" }, java.util.UUID.randomUUID().toString())
+                ring(occurrence, ringingNotification(this@AlarmService, occurrence),
                     alarm.soundUri, alarm.vibrate, ALARM_PATTERN, settings.alarms.silenceAfterMinutes,
                     settings.alarms.volumeRamp.seconds)
             }
@@ -111,13 +111,13 @@ class AlarmService : Service() {
         }
     }
 
-    private fun ring(token: String?, notification: android.app.Notification, uri: String?, shouldVibrate: Boolean,
+    private fun ring(occurrence: RingingOccurrence?, notification: android.app.Notification, uri: String?, shouldVibrate: Boolean,
                      pattern: LongArray, silenceMinutes: Int, rampSeconds: Int = 0, timerId: Long? = null) {
         silenceJob?.cancel()
         sound.stop()
         vibrator?.cancel()
-        current = ActiveRinger(this, token)
-        activeAlarmToken.value = token
+        current = ActiveRinger(this, occurrence)
+        activeAlarmToken.value = occurrence?.token
         activeTimerId.value = timerId
         foreground(notification, timerId?.let(Notifications::timerCompletionId) ?: Notifications.ID_RINGING)
         if (uri != SILENT) sound.play(uri, rampSeconds)
@@ -179,7 +179,8 @@ class AlarmService : Service() {
         private val ALARM_PATTERN = longArrayOf(0, 500, 500)
         private val TIMER_PATTERN = longArrayOf(0, 300, 200, 300, 900)
 
-        private data class ActiveRinger(val owner: AlarmService, val token: String?)
+        private data class RingingOccurrence(val id: Long, val label: String, val token: String)
+        private data class ActiveRinger(val owner: AlarmService, val occurrence: RingingOccurrence?)
         private var current: ActiveRinger? = null
         private val activeAlarmToken = MutableStateFlow<String?>(null)
         private val activeTimerId = MutableStateFlow<Long?>(null)
@@ -187,17 +188,22 @@ class AlarmService : Service() {
         internal val ringingAlarm = activeAlarmToken.asStateFlow()
         internal const val EXTRA_RING_TOKEN = "ringToken"
 
+        internal fun ringingAlarmIntent(context: Context, token: String): Intent? {
+            val occurrence = current?.occurrence?.takeIf { it.token == token } ?: return null
+            return AlarmRingActivity.launchIntent(context, occurrence.id, occurrence.label, token)
+        }
+
         // Receivers and the service call this on the main thread. Claim the occurrence before
         // suspending for DataStore, so stale and repeated notification actions are harmless.
         internal fun finishAlarm(token: String?): Boolean {
             val ringing = current ?: return false
-            if (token == null || token != ringing.token) return false
+            if (token == null || token != ringing.occurrence?.token) return false
             finish(ringing)
             return true
         }
 
         internal fun finishTimer() {
-            current?.takeIf { it.token == null }?.let(::finish)
+            current?.takeIf { it.occurrence == null }?.let(::finish)
         }
 
         private fun finish(ringing: ActiveRinger) {
@@ -212,8 +218,9 @@ class AlarmService : Service() {
             context.stopService(Intent(context, AlarmService::class.java))
         }
 
-        private fun ringingNotification(context: Context, id: Long, token: String, label: String) =
-            NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM)
+        private fun ringingNotification(context: Context, occurrence: RingingOccurrence): android.app.Notification {
+            val (id, label, token) = occurrence
+            return NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM)
                 .setSmallIcon(R.drawable.ic_stat_alarm)
                 .setContentTitle(label)
                 .setContentText("Alarm")
@@ -233,6 +240,7 @@ class AlarmService : Service() {
                 .addAction(0, "Snooze", Notifications.broadcast(context, ClockActionReceiver.ACTION_SNOOZE, 10, id, token))
                 .addAction(0, "Dismiss", Notifications.broadcast(context, ClockActionReceiver.ACTION_DISMISS, 11, id, token))
                 .build()
+        }
 
         internal fun timerNotification(
             context: Context, timer: app.expressiveclock.core.ClockTimer, increment: Int, ringing: Boolean = true,

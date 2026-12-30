@@ -109,9 +109,30 @@ object ClockWidgetRenderer {
         val views = RemoteViews(context.packageName, R.layout.widget_clock)
 
         views.setImageViewIcon(R.id.face, face.bitmap.toIcon())
+        // Older hosts can inflate AnalogClock, but only Android 12+ can replace its hands.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            applyCustomHands(views, config, colours, face.rMin)
+        }
+        applyDate(context, views, config, colours, face, w, h)
 
-        // The dial itself is empty: the face underneath is what the user sees, and AnalogClock
-        // would otherwise draw its own default clock face over it.
+        views.setOnClickPendingIntent(
+            android.R.id.background,
+            android.app.PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        return views
+    }
+
+    private fun applyCustomHands(
+        views: RemoteViews,
+        config: WidgetConfig,
+        colours: FaceRenderer.Colours,
+        radius: Float,
+    ) {
         views.setIcon(R.id.hands, "setDial", HandRenderer.blank().toIcon())
 
         // The pin rides the topmost hand that is switched on, because nothing of ours can be drawn
@@ -126,7 +147,7 @@ object ClockWidgetRenderer {
         views.setIcon(
             R.id.hands, "setHourHand",
             HandRenderer.render(
-                config.hourHand, colours.hourHand, face.rMin,
+                config.hourHand, colours.hourHand, radius,
                 DialGeometry.HOUR_LENGTH, DialGeometry.HOUR_WIDTH, DialGeometry.HOUR_TAIL,
                 if (topmost == 0) pinR else 0f, colours.pin,
             ).toIcon(),
@@ -134,7 +155,7 @@ object ClockWidgetRenderer {
         views.setIcon(
             R.id.hands, "setMinuteHand",
             HandRenderer.render(
-                config.minuteHand, colours.minuteHand, face.rMin,
+                config.minuteHand, colours.minuteHand, radius,
                 DialGeometry.MINUTE_LENGTH, DialGeometry.MINUTE_WIDTH, DialGeometry.MINUTE_TAIL,
                 if (topmost == 1) pinR else 0f, colours.pin,
             ).toIcon(),
@@ -148,25 +169,12 @@ object ClockWidgetRenderer {
             views.setIcon(
                 R.id.hands, "setSecondHand",
                 HandRenderer.render(
-                    config.secondHand, colours.secondHand, face.rMin,
+                    config.secondHand, colours.secondHand, radius,
                     DialGeometry.SECOND_LENGTH, DialGeometry.SECOND_WIDTH, DialGeometry.SECOND_TAIL,
                     if (topmost == 2) pinR else 0f, colours.pin,
                 ).toIcon(),
             )
         }
-
-        applyDate(context, views, config, colours, face, w, h)
-
-        views.setOnClickPendingIntent(
-            android.R.id.background,
-            android.app.PendingIntent.getActivity(
-                context,
-                0,
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
-        return views
     }
 
     private fun applyDate(

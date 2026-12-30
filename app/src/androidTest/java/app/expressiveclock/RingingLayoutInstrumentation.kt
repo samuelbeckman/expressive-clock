@@ -27,8 +27,11 @@ import kotlinx.coroutines.withTimeout
 
 /** Real ringing window backed by a silent, disabled fixture with a valid occurrence token. */
 class RingingLayoutInstrumentation : Instrumentation() {
+    private var widgetRemoteViews = false
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        widgetRemoteViews = arguments?.getString("widgetRemoteViews") == "true"
         start()
     }
 
@@ -41,6 +44,10 @@ class RingingLayoutInstrumentation : Instrumentation() {
     }
 
     override fun onStart() = runBlocking {
+        if (widgetRemoteViews) {
+            WidgetRemoteViewsCheck(this@RingingLayoutInstrumentation).run()
+            return@runBlocking
+        }
         val context = targetContext
         val store = ClockStore(context)
         val pm = context.packageManager

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.os.Build
 import android.util.Log
 import android.view.LayoutInflater
 import android.widget.TextClock
@@ -59,7 +60,8 @@ internal object NativeWidgetFonts {
         val googleRequested = requested == WidgetFontFamily.GOOGLE_SANS || requested == WidgetFontFamily.GOOGLE_SANS_NORMAL
         val width = if (requested == WidgetFontFamily.GOOGLE_SANS) 25 else 100
         val key = "$width:${weight.weightInt}:${context.resources.configuration}"
-        val exact = googleRequested && verified.getOrPut(key) {
+        // Font axes must also be usable when the launcher's RemoteViews applies the widget.
+        val exact = googleRequested && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && verified.getOrPut(key) {
             try { verify(context, width, weight.weightInt) } catch (error: RuntimeException) {
                 Log.w("NativeWidgetFonts", "Using native fallback after font verification failed", error)
                 false

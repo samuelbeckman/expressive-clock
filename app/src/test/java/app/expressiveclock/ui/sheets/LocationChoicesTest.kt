@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import java.time.zone.ZoneRulesException
 import java.util.zip.GZIPInputStream
 
 class LocationChoicesTest {
@@ -66,6 +67,22 @@ class LocationChoicesTest {
             val ids = cities.filter { it.countryCode == country }.map { it.location.id }.toSet()
             assertTrue("Missing $query ($country)", searchCityCatalogue(cities, emptyList(), query).any { it.id in ids })
         }
+    }
+
+    @Test fun olderZoneDataDoesNotHideCitiesWithAvailableRules() {
+        val fixture = listOf(
+            "1\tKolkata\tIndia\tIN\tAsia/Kolkata\t22.57\t88.37\t3\tCalcutta",
+            "2\tCoyhaique\tChile\tCL\tAmerica/Coyhaique\t-45.57\t-72.07\t2\tCoihaique",
+            "3\tKarachi\tPakistan\tPK\tAsia/Karachi\t24.86\t67.01\t1\tKarachi",
+        ).joinToString("\n")
+        val available = readCityCatalogue(fixture.reader()) { id ->
+            if (id == "America/Coyhaique") throw ZoneRulesException("Unavailable in the device database")
+            ZoneId.of(id)
+        }
+
+        assertEquals(listOf("Kolkata", "Karachi"), available.map { it.location.city })
+        assertEquals("Kolkata", searchCityCatalogue(available, emptyList(), "Calcutta").single().city)
+        assertEquals("Karachi", searchCityCatalogue(available, emptyList(), "Pakistan").single().city)
     }
 
     @Test fun countrySearchesAndAccentInsensitiveSearchWork() {

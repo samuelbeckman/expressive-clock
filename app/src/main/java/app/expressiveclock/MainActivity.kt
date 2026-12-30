@@ -9,9 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.expressiveclock.alarm.AlarmService
 import app.expressiveclock.alarm.Notifications
 import app.expressiveclock.overlay.OverlayManager
 import app.expressiveclock.ui.ClockApp
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -56,6 +61,16 @@ class MainActivity : ComponentActivity() {
         })
         // ClockTheme applies system-bar icon contrast once the effective theme is known.
         setContent { ClockApp(startTab = startTab, startRequestId = navigationRequestId, coldStart = coldStart) }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                AlarmService.ringingAlarm.collect { token ->
+                    // A muted alarm notification also removes its route to Snooze and Dismiss.
+                    if (token != null && !Notifications.canPostAlarmNotification(this@MainActivity)) {
+                        AlarmService.ringingAlarmIntent(this@MainActivity, token)?.let(::startActivity)
+                    }
+                }
+            }
+        }
     }
 
     override fun onPostResume() {

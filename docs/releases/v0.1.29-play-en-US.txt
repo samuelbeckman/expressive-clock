@@ -1,0 +1,6 @@
+Stability improvements:
+• Reopen Clock to snooze or dismiss a ringing alarm when notifications are disabled.
+• Fixed capsule restoration after supported fullscreen and improved touch handling during hiding.
+• Improved widget compatibility on older Android versions.
+• Fixed city search when some time-zone rules are missing and improved scrolling behind the navigation bar.
+• Capitalise each word by default when naming alarms and timer presets.

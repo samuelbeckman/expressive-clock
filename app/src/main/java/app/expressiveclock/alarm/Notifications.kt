@@ -52,6 +52,12 @@ object Notifications {
     const val ID_TIMER = 2
     const val ID_STOPWATCH = 3
 
+    internal fun canPostAlarmNotification(context: Context): Boolean {
+        val manager = context.getSystemService<NotificationManager>() ?: return false
+        val channel = manager.getNotificationChannel(CHANNEL_ALARM) ?: return false
+        return manager.areNotificationsEnabled() && channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService<NotificationManager>() ?: return

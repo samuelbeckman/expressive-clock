@@ -15,6 +15,7 @@ import app.expressiveclock.core.Alarm
 import app.expressiveclock.data.ClockStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.time.ZonedDateTime
 import org.json.JSONObject
@@ -23,9 +24,11 @@ import org.json.JSONObject
 class FollowupAlarmProbe : Instrumentation() {
     private var presentation = "off"
     private var cleanupOnly = false
+    private var captureEvidence = true
     override fun onCreate(arguments: Bundle?) {
         presentation = arguments?.getString("presentation") ?: "off"
         cleanupOnly = arguments?.getString("command") == "cleanup"
+        captureEvidence = arguments?.getString("capture") != "false"
         super.onCreate(arguments); start()
     }
     private fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
@@ -65,12 +68,19 @@ class FollowupAlarmProbe : Instrumentation() {
         var code = Activity.RESULT_OK
         var openedShade = false
         var wasInteractive: Boolean? = null
+        val denied = presentation == "denied"
+        fun fixtureToken(fixtureId: Long): String? =
+            AlarmService.ringingAlarm.value?.takeIf { token ->
+                val ring = AlarmService.ringingAlarmIntent(context, token) ?: return@takeIf false
+                ring.getLongExtra(AlarmReceiver.EXTRA_ID, -1L) == fixtureId &&
+                    ring.getStringExtra(AlarmRingActivity.EXTRA_LABEL) == label
+            }
         suspend fun restoreFixture() {
             if (!marker.exists()) return
             val saved = JSONObject(marker.readText())
             val fixtureId = saved.getLong("id")
             check(store.alarmsNow().none { it.id == fixtureId && it.label != label }) { "Fixture ID belongs to another alarm" }
-            cleanup.attempt("Stop fixture ringer") { runOnMainSync { AlarmService.finishAlarm(ownedAlarmToken(context, label)) } }
+            cleanup.attempt("Stop fixture ringer") { runOnMainSync { AlarmService.finishAlarm(fixtureToken(fixtureId)) } }
             cleanup.attempt("Cancel fixture") { AlarmScheduler.cancel(context, fixtureId) }
             cleanup.attempt("Remove fixture") { store.updateAlarms { list -> list.filterNot { it.id == fixtureId } } }
             cleanup.attempt("Restore snooze") {
@@ -84,12 +94,13 @@ class FollowupAlarmProbe : Instrumentation() {
             }
             if (cleanup.result(Activity.RESULT_OK) == Activity.RESULT_OK) check(marker.delete())
         }
-        fun ringing() = ownedAlarmToken(context, label) != null
+        fun ringing() = (if (denied) fixtureToken(id) else ownedAlarmToken(context, label)) != null
         suspend fun awaitRing() {
             repeat(450) { if (ringing()) return; delay(200) }
-            error("No ringing notification within 90 seconds")
+            error("Fixture did not ring within 90 seconds")
         }
         fun capture(name: String) {
+            if (!captureEvidence) return
             val directory = context.getExternalFilesDir(null)!!
             for (part in listOf("notification", "activity activities", "activity services", "window", "alarm", "power")) {
                 File(directory, "$presentation-${name.removeSuffix(".png")}-${part.replace(' ', '_')}.txt")
@@ -100,6 +111,20 @@ class FollowupAlarmProbe : Instrumentation() {
                 checkNotNull(uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         }
+        suspend fun verifyDeniedRecovery() {
+            check(uiAutomation.rootInActiveWindow?.packageName == "com.android.settings") {
+                "Clock interrupted the foreground app with notifications disabled"
+            }
+            shell("am start -n ${context.packageName}/app.expressiveclock.MainActivity")
+            withTimeout(8_000) {
+                while (action(uiAutomation.rootInActiveWindow, label) == null) delay(100)
+            }
+            tap("Dismiss")
+            withTimeout(5_000) { while (ringing()) delay(100) }
+            val consumed = store.alarmsNow().first { it.id == id }
+            check(!consumed.enabled && consumed.snoozedUntilMillis == null)
+            report.putString("stream", "PASS: opening Clock recovered the ringing controls with notifications disabled; Dismiss stopped the ringer\n")
+        }
         try {
             if (cleanupOnly) {
                 restoreFixture()
@@ -108,9 +133,11 @@ class FollowupAlarmProbe : Instrumentation() {
                 return@runBlocking
             }
             check(!marker.exists()) { "Run cleanup for the previous probe first" }
-            check(presentation in setOf("off", "on", "foreground", "other", "landscape"))
+            check(presentation in setOf("off", "on", "foreground", "other", "landscape", "denied"))
             check(AlarmService.ringingAlarm.value == null && AlarmService.ringingTimer.value == null) { "A ringer is already active" }
-            check(manager.areNotificationsEnabled()) { "Notifications are required" }
+            check(manager.areNotificationsEnabled() != denied) {
+                if (denied) "Disable Clock notifications before this probe" else "Notifications are required"
+            }
             val now = ZonedDateTime.now()
             check(store.alarmsNow().none { alarm -> alarm.nextFire(now)?.toInstant()?.toEpochMilli()?.let { it - System.currentTimeMillis() < 120_000 } == true }) { "User alarm imminent" }
             wasInteractive = context.getSystemService(android.os.PowerManager::class.java).isInteractive
@@ -134,7 +161,7 @@ class FollowupAlarmProbe : Instrumentation() {
             AlarmScheduler.schedule(context, alarm)
             when (presentation) {
                 "foreground" -> Unit
-                "other", "landscape" -> {
+                "other", "landscape", "denied" -> {
                     shell("am start -a android.settings.SETTINGS")
                     if (presentation == "landscape") shell("wm user-rotation lock 1")
                 }
@@ -142,32 +169,36 @@ class FollowupAlarmProbe : Instrumentation() {
                 else -> shell("input keyevent KEYCODE_SLEEP")
             }
             awaitRing(); delay(2500)
-            capture("followup-first-ring.png")
-            if (action(uiAutomation.rootInActiveWindow, "Snooze") == null) {
-                openedShade = true
-                shell("cmd statusbar expand-notifications"); delay(1500)
-                capture("followup-shade.png")
+            if (denied) {
+                verifyDeniedRecovery()
+            } else {
+                capture("followup-first-ring.png")
+                if (action(uiAutomation.rootInActiveWindow, "Snooze") == null) {
+                    openedShade = true
+                    shell("cmd statusbar expand-notifications"); delay(1500)
+                    capture("followup-shade.png")
+                }
+                tap("Snooze")
+                delay(1500)
+                val snoozed = store.alarmsNow().first { it.id == id }
+                check(snoozed.enabled && snoozed.snoozedUntilMillis!! > System.currentTimeMillis())
+                check(!ringing()) { "Snooze left ringer active" }
+                report.putString("snooze", "PASS: screen Snooze tap stopped ringer and persisted future deadline")
+                sendStatus(0, Bundle().apply { putString("stream", "Snooze tapped; waiting for actual one-minute re-ring\n") })
+                if (presentation in listOf("off", "on")) shell("input keyevent KEYCODE_SLEEP")
+                awaitRing(); delay(2500)
+                capture("followup-rering.png")
+                if (action(uiAutomation.rootInActiveWindow, "Snooze") == null) {
+                    openedShade = true
+                    shell("cmd statusbar expand-notifications"); delay(1500)
+                    capture("followup-rering-shade.png")
+                }
+                tap("Dismiss"); delay(1500)
+                check(!ringing()) { "Dismiss left ringer active" }
+                val consumed = store.alarmsNow().first { it.id == id }
+                check(consumed.enabled == (presentation == "landscape") && consumed.snoozedUntilMillis == null)
+                report.putString("reringDismiss", "PASS: native re-ring delivered; Dismiss stopped notification; expected one-shot/recurring enabled state preserved")
             }
-            tap("Snooze")
-            delay(1500)
-            val snoozed = store.alarmsNow().first { it.id == id }
-            check(snoozed.enabled && snoozed.snoozedUntilMillis!! > System.currentTimeMillis())
-            check(!ringing()) { "Snooze left ringer active" }
-            report.putString("snooze", "PASS: screen Snooze tap stopped ringer and persisted future deadline")
-            sendStatus(0, Bundle().apply { putString("stream", "Snooze tapped; waiting for actual one-minute re-ring\n") })
-            if (presentation in listOf("off", "on")) shell("input keyevent KEYCODE_SLEEP")
-            awaitRing(); delay(2500)
-            capture("followup-rering.png")
-            if (action(uiAutomation.rootInActiveWindow, "Snooze") == null) {
-                openedShade = true
-                shell("cmd statusbar expand-notifications"); delay(1500)
-                capture("followup-rering-shade.png")
-            }
-            tap("Dismiss"); delay(1500)
-            check(!ringing()) { "Dismiss left ringer active" }
-            val consumed = store.alarmsNow().first { it.id == id }
-            check(consumed.enabled == (presentation == "landscape") && consumed.snoozedUntilMillis == null)
-            report.putString("reringDismiss", "PASS: native re-ring delivered; Dismiss stopped notification; expected one-shot/recurring enabled state preserved")
         } catch (e: Throwable) {
             code = Activity.RESULT_CANCELED
             report.putString("failure", e.stackTraceToString())

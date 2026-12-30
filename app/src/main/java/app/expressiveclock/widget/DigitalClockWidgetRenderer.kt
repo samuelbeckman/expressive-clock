@@ -57,7 +57,7 @@ object DigitalClockWidgetRenderer {
         manager.updateAppWidget(appWidgetId, views)
     }
 
-    private suspend fun build(
+    internal suspend fun build(
         context: Context,
         config: WidgetConfig,
         settings: ClockSettings,
@@ -195,7 +195,10 @@ object DigitalClockWidgetRenderer {
         }
         views.setCharSequence(R.id.live_date, "setFormat12Hour", styledDate)
         views.setCharSequence(R.id.live_date, "setFormat24Hour", styledDate)
-        views.setBoolean(R.id.live_date, "setAllCaps", true)
+        // Older hosts reject this action even on a TextClock whose date is hidden.
+        if (showDateView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            views.setBoolean(R.id.live_date, "setAllCaps", true)
+        }
         views.setViewVisibility(R.id.live_date, if (showDateView) View.VISIBLE else View.GONE)
         views.setViewVisibility(R.id.live_row, if (isStacked) View.GONE else View.VISIBLE)
         views.setViewVisibility(R.id.live_hours, View.VISIBLE)

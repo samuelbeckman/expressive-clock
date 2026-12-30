@@ -168,7 +168,7 @@ object OverlayManager {
 
     // Queued app launch state to prevent foreground lifecycle crashes
     private var pendingAppLaunchTab: String? = null
-    private var pendingExitAfterCollapse = false
+    private var pendingExitAfterCollapse by mutableStateOf(false)
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -289,8 +289,9 @@ object OverlayManager {
         Log.d("DynamicIslandOverlay", "DI SYNC STATE: shouldShow=$shouldShow, isTimerActive=$isTimerActive, isStopwatchActive=$isStopwatchActive, isAttached=$isOverlayAttached, isExiting=$overlayIsExitingState")
 
         if (shouldShow) {
+            pendingExitAfterCollapse = false
             if (overlayIsExitingState && !isCalibrationPreviewing) {
-                Log.d("DynamicIslandOverlay", "syncOverlayState: Ignoring show request because animated exit is in progress")
+                Log.d("DynamicIslandOverlay", "syncOverlayState: Rechecking visibility after animated exit")
                 return
             }
             overlayTimerState = timer
@@ -313,7 +314,7 @@ object OverlayManager {
     }
 
     fun requestAnimatedOverlayHide() {
-        if (!isOverlayAttached || overlayIsExitingState) return
+        if (!isOverlayAttached || overlayIsExitingState || pendingExitAfterCollapse) return
 
         if (overlayIsExpandedState) {
             Log.d("DynamicIslandOverlay", "DI COLLAPSE BEFORE CAMERA EXIT")
@@ -455,7 +456,7 @@ object OverlayManager {
 
     private fun showOrUpdateInteractionView(context: Context, wm: WindowManager, generation: Int) {
         val attachedWm = overlayWindowManager ?: wm
-        if (!isOverlayAttached || generation != overlayGeneration || overlayIsExitingState) return
+        if (!isOverlayAttached || generation != overlayGeneration || overlayIsExitingState || pendingExitAfterCollapse) return
         val bounds = activeIslandBounds ?: return
         if (bounds.width() <= 0 || bounds.height() <= 0) return
 
@@ -545,19 +546,20 @@ object OverlayManager {
                         }
                     }
                 },
-                onCollapsedSettled = {
+                onCollapsedSettled = if (pendingExitAfterCollapse) ({
                     if (generation == overlayGeneration && pendingExitAfterCollapse) {
                         Log.d("DynamicIslandOverlay", "DI COLLAPSE COMPLETE")
                         pendingExitAfterCollapse = false
                         requestAnimatedOverlayHide()
                     }
-                },
+                }) else null,
                 onExitComplete = {
                     if (generation == overlayGeneration) {
                         Log.d("DynamicIslandOverlay", "DI EXIT COMPLETE -> REMOVING (force=true, gen=$generation)")
                         Handler(Looper.getMainLooper()).post {
                             if (generation == overlayGeneration) {
                                 removeOverlayNow(force = true)
+                                syncOverlayState()
                             }
                         }
                     }

@@ -79,6 +79,7 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
     val density = LocalDensity.current
     val windowHeight = LocalConfiguration.current.screenHeightDp.dp
     val topInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navigationBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val available = (windowHeight - topInset - 48.dp).coerceAtLeast(0.dp)
     val compactHeight = minOf(windowHeight * .44f - 32.dp, 420.dp, available)
         .coerceAtLeast(minOf(280.dp, available))
@@ -108,7 +109,7 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
         tween(180), label = "locationSearchFocus")
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet,
         modifier = Modifier.alarmEditorImeLift(),
-        contentWindowInsets = { WindowInsets.navigationBars },
+        contentWindowInsets = { WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal) },
         shape = AlarmSheetShape, dragHandle = null,
         containerColor = MaterialTheme.colorScheme.surface) {
         val dismissKeyboard = rememberAlarmKeyboardDismissal()
@@ -124,7 +125,9 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
                 } while (event.changes.any { it.pressed })
             }
         })
-        Column(Modifier.fillMaxWidth().height(expandedHeight).navigationBarsPadding()) {
+        // Keep the bottom inset inside the list so rows can scroll through the
+        // navigation-bar area while the last row can still settle above it.
+        Column(Modifier.fillMaxWidth().height(expandedHeight + navigationBottom)) {
             val suggestionEntrance = remember { Animatable(0f) }
             LaunchedEffect(showingSuggestions) {
                 if (showingSuggestions && suggestionEntrance.value < 1f) {
@@ -158,11 +161,11 @@ fun AddCitySheet(existing: List<WorldCity>, nowUtcMillis: Long,
                 Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp).progressiveFalloffs(
                     background = MaterialTheme.colorScheme.surface,
                     startBand = 20.dp,
-                    endBand = 20.dp,
+                    endBand = 20.dp + navigationBottom,
                     enabled = { resultsState.canScrollForward || resultsState.canScrollBackward },
                 ),
                 state = resultsState,
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 20.dp + navigationBottom),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (showingSuggestions || query.isNotBlank()) {
                     item { Text(if (showingSuggestions) "Suggested Cities" else "Search Results",

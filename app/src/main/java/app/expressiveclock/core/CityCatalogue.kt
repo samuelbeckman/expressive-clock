@@ -3,6 +3,7 @@ package app.expressiveclock.core
 import java.io.Reader
 import java.text.Normalizer
 import java.time.ZoneId
+import java.time.zone.ZoneRulesException
 import java.util.Locale
 
 private val combiningMarks = Regex("\\p{M}+")
@@ -19,13 +20,20 @@ internal data class CatalogueCity(val location: WorldCity, val countryCode: Stri
     fun matchesName(query: String): Boolean = "\n$query\n" in normalizedNames
 }
 
-/** Population-ordered GeoNames records. Parse failures are surfaced, never silently lost. */
+/** Population-ordered GeoNames records, limited to time zones supported by the runtime. */
 internal fun readCityCatalogue(reader: Reader, resolveZone: (String) -> ZoneId = ZoneId::of): List<CatalogueCity> =
-    reader.buffered().lineSequence().filter { it.isNotBlank() }.map { line ->
+    reader.buffered().lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
         val f = line.split('\t')
         require(f.size == 9) { "Invalid city catalogue record" }
-        val city = WorldCity(resolveZone(f[4]), f[1], f[2], "geonames:${f[0]}", f[5].toDouble(), f[6].toDouble())
-        require(city.latitude!! in -90.0..90.0 && city.longitude!! in -180.0..180.0)
+        val latitude = f[5].toDouble()
+        val longitude = f[6].toDouble()
+        require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
+        val zone = try {
+            resolveZone(f[4])
+        } catch (_: ZoneRulesException) {
+            return@mapNotNull null
+        }
+        val city = WorldCity(zone, f[1], f[2], "geonames:${f[0]}", latitude, longitude)
         CatalogueCity(city, f[3], (f[8].split('|') + city.city).filter { it.isNotBlank() }.toSet())
     }.toList()
 

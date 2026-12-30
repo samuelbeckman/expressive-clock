@@ -137,7 +137,7 @@ fun DynamicIslandOverlayContent(
     exitRequestId: Int = 0,
     onBoundsChanged: (Rect) -> Unit = {},
     onExpandedClearanceChanged: (Float) -> Unit = {},
-    onCollapsedSettled: () -> Unit = {},
+    onCollapsedSettled: (() -> Unit)? = null,
     onExitComplete: () -> Unit = {},
     onExpandChanged: (Boolean) -> Unit,
     onOpenAppTab: (String) -> Unit = {},
@@ -196,9 +196,12 @@ fun DynamicIslandOverlayContent(
         if (transition.currentState == IslandState.COLLAPSED) {
             Log.d("DynamicIslandOverlay", "DynamicIsland: APPEARING END")
         }
-        if (transition.currentState == IslandState.COLLAPSED && transition.targetState == IslandState.COLLAPSED && !isExiting && isEntranceInitialized) {
-            onCollapsedSettled()
-        }
+    }
+
+    val collapsedSettled = transition.currentState == IslandState.COLLAPSED &&
+        transition.targetState == IslandState.COLLAPSED && !transition.isRunning
+    LaunchedEffect(collapsedSettled, onCollapsedSettled != null) {
+        if (collapsedSettled) onCollapsedSettled?.invoke()
     }
 
     val configuration = LocalConfiguration.current

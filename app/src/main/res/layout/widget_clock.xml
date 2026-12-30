@@ -7,8 +7,8 @@
   itself every minute in the host and rolls over at midnight with no app involvement.
 
   AnalogClock is match_parent so its onMeasure gets an EXACTLY spec and onDraw never scales the
-  hand icons down. Its dial is set to a 1x1 transparent icon at runtime, since the face underneath
-  is the dial as far as the user is concerned.
+  hand icons down. The transparent dial lets the app's face show through on hosts with built-in
+  hands as well as on Android 12+ hosts that accept custom hands at runtime.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
@@ -25,7 +25,8 @@
     <AnalogClock
         android:id="@+id/hands"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:dial="@drawable/widget_transparent_dial" />
 
     <!--
       Positioned at runtime with setViewPadding, which is API 16. setViewLayoutMargin would be
